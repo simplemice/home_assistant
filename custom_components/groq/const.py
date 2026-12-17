@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 DOMAIN = "groq"
+MAX_AUDIO_UPLOAD_BYTES = 25_000_000
+MAX_CONCURRENT_TOOL_CALLS = 8
+NESTED_TOOL_SLOT_TIMEOUT = 5
+MAX_TOOL_CALLS_PER_ROUND = 64
+MAX_TOOL_ARGUMENT_CHARS = 2 * 1024 * 1024
 CONF_API_KEY = "api_key"
 CONF_MODEL = "model"
 CONF_INPUT = "input"
@@ -19,6 +24,14 @@ UNIQUE_ID = "unique_id"
 
 CONF_BASE_URL = "base_url"
 CONF_ADVANCED_OPTIONS = "advanced_options"
+CONF_RESET_OPTIONS = "reset_options"
+CONF_RESET_SAMPLE_RATE = "reset_sample_rate"
+CONF_RESET_SPEED = "reset_speed"
+CONF_RESET_TEMPERATURE = "reset_temperature"
+TTS_RESET_FIELDS = {
+    CONF_RESET_SAMPLE_RATE: CONF_SAMPLE_RATE,
+    CONF_RESET_SPEED: CONF_SPEED,
+}
 CONF_ENABLED_FEATURES = "enabled_features"
 CONF_ENTRY_ID = "entry_id"
 CONF_PROMPT = "prompt"
@@ -28,6 +41,9 @@ CONF_MAX_TOKENS = "max_tokens"
 CONF_TOP_P = "top_p"
 CONF_STOP = "stop"
 CONF_SEED = "seed"
+RESETTABLE_ADVANCED_TEXT_OPTIONS = (CONF_MAX_TOKENS, CONF_TOP_P, CONF_STOP, CONF_SEED)
+RESETTABLE_TEXT_OPTIONS = (CONF_TEMPERATURE, *RESETTABLE_ADVANCED_TEXT_OPTIONS)
+RESETTABLE_SERVICE_OPTIONS = (*RESETTABLE_TEXT_OPTIONS, CONF_SAMPLE_RATE, CONF_SPEED)
 CONF_SERVICE_TIER = "service_tier"
 CONF_REASONING_EFFORT = "reasoning_effort"
 CONF_REASONING_FORMAT = "reasoning_format"
@@ -84,10 +100,9 @@ FEATURE_SELECT_OPTIONS = [
     for feature in SUPPORTED_FEATURES
 ]
 
-MODELS = [
-    "canopylabs/orpheus-v1-english",
-    "canopylabs/orpheus-arabic-saudi",
-]
+ORPHEUS_ENGLISH_MODEL = "canopylabs/orpheus-v1-english"
+ORPHEUS_ARABIC_MODEL = "canopylabs/orpheus-arabic-saudi"
+MODELS = [ORPHEUS_ENGLISH_MODEL, ORPHEUS_ARABIC_MODEL]
 VOICES = [
     "autumn",
     "diana",
@@ -119,14 +134,16 @@ ARABIC_ORPHEUS_VOICES = [
     "aisha",
 ]
 TTS_VOICES_BY_MODEL = {
-    "canopylabs/orpheus-v1-english": ENGLISH_ORPHEUS_VOICES,
-    "canopylabs/orpheus-arabic-saudi": ARABIC_ORPHEUS_VOICES,
+    ORPHEUS_ENGLISH_MODEL: ENGLISH_ORPHEUS_VOICES,
+    ORPHEUS_ARABIC_MODEL: ARABIC_ORPHEUS_VOICES,
 }
 DEFAULT_MODEL = MODELS[0]
 DEFAULT_VOICE = VOICES[0]
 RESPONSE_FORMATS = ["wav", "mp3", "flac", "ogg", "mulaw"]
 DEFAULT_RESPONSE_FORMAT = RESPONSE_FORMATS[0]
 TTS_SAMPLE_RATES = [8000, 16000, 22050, 24000, 32000, 44100, 48000]
+# Intersection of Groq's sample rates and the libopus encoder's input rates.
+TTS_OGG_SAMPLE_RATES = (8000, 16000, 24000, 48000)
 TTS_SAMPLE_RATE_OPTIONS = [
     {"value": sample_rate, "label": f"{sample_rate} Hz"}
     for sample_rate in TTS_SAMPLE_RATES
@@ -135,50 +152,61 @@ DEFAULT_TTS_SPEED = 1.0
 DEFAULT_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_TTS_URL = f"{DEFAULT_BASE_URL}/audio/speech"
 
+QWEN_VISION_MODEL = "qwen/qwen3.8-27b"
+MUSE_VISION_MODEL = "meta-models/muse-spark-open"
+VISION_MODELS = [QWEN_VISION_MODEL]
+DEFAULT_VISION_MODEL = QWEN_VISION_MODEL
+
+# Suggest public models offline. Enterprise models remain available on discovery.
 TEXT_MODELS = [
     "openai/gpt-oss-20b",
     "openai/gpt-oss-120b",
     "openai/gpt-oss-safeguard-20b",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "llama-3.1-8b-instant",
-    "llama-3.3-70b-versatile",
-    "qwen/qwen3-32b",
-    "groq/compound",
-    "groq/compound-mini",
+    QWEN_VISION_MODEL,
 ]
-DEFAULT_TEXT_MODEL = "openai/gpt-oss-20b"
+DEFAULT_TEXT_MODEL = TEXT_MODELS[0]
 DEFAULT_TEXT_TEMPERATURE = 0.2
 
-REASONING_MODELS = {
-    "openai/gpt-oss-20b",
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-safeguard-20b",
-    "qwen/qwen3-32b",
-}
+REASONING_MODELS = {*TEXT_MODELS, MUSE_VISION_MODEL, "qwen/qwen3-32b"}
 PROMPT_CACHING_MODELS = {
     "openai/gpt-oss-20b",
     "openai/gpt-oss-120b",
     "openai/gpt-oss-safeguard-20b",
 }
+STRICT_STRUCTURED_OUTPUTS_MODELS = frozenset(
+    {
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        QWEN_VISION_MODEL,
+        MUSE_VISION_MODEL,
+    }
+)
 STRUCTURED_OUTPUTS_MODELS = {
-    "openai/gpt-oss-20b",
-    "openai/gpt-oss-120b",
+    *STRICT_STRUCTURED_OUTPUTS_MODELS,
     "openai/gpt-oss-safeguard-20b",
     "meta-llama/llama-4-scout-17b-16e-instruct",
+    "qwen/qwen3.6-27b",
 }
-COMPOUND_MODELS = {
-    "groq/compound",
-    "groq/compound-mini",
-}
-COMPOUND_BUILTIN_TOOL_OPTIONS = [
-    {"value": "web_search", "label": "Web search"},
-    {"value": "visit_website", "label": "Visit website"},
-    {"value": "browser_automation", "label": "Browser automation"},
-    {"value": "code_interpreter", "label": "Code execution"},
-    {"value": "wolfram_alpha", "label": "Wolfram Alpha"},
-]
-COMPOUND_BUILTIN_TOOLS = tuple(
-    option["value"] for option in COMPOUND_BUILTIN_TOOL_OPTIONS
+COMPOUND_MODELS = frozenset({"groq/compound", "groq/compound-mini"})
+# Except for Compound these IDs may still be active on enterprise contracts.
+RETIRED_MODELS = frozenset(
+    {
+        *COMPOUND_MODELS,
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "llama-3.1-8b-instant",
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3-32b",
+        "qwen/qwen3.6-27b",
+    }
+)
+# Legacy service data can still contain an explicit tool allow-list.
+COMPOUND_BUILTIN_TOOLS = (
+    "web_search",
+    "visit_website",
+    "browser_automation",
+    "code_interpreter",
+    "wolfram_alpha",
 )
 COMPOUND_BUILTIN_TOOLS_REQUIRING_LATEST = (
     "visit_website",
@@ -192,6 +220,7 @@ REASONING_EFFORT_OPTIONS = [
     {"value": "low", "label": "Low"},
     {"value": "medium", "label": "Medium"},
     {"value": "high", "label": "High"},
+    {"value": "xhigh", "label": "Extra high"},
 ]
 REASONING_FORMAT_OPTIONS = [
     {"value": "", "label": "Model default"},
@@ -212,34 +241,80 @@ STT_MODELS = [
     "whisper-large-v3",
 ]
 DEFAULT_STT_MODEL = "whisper-large-v3-turbo"
+# List the default locale first within each language for regional fallback.
 STT_LANGUAGE_OPTIONS = [
-    {"value": "en-US", "label": "English (United States)"},
-    {"value": "en-GB", "label": "English (United Kingdom)"},
+    {"value": "ar-SA", "label": "Arabic (Saudi Arabia) — العربية (السعودية)"},
+    {"value": "bn-BD", "label": "Bengali — বাংলা"},
+    {"value": "bg-BG", "label": "Bulgarian — Български"},
+    {"value": "ca-ES", "label": "Catalan — Català"},
+    {"value": "zh-CN", "label": "Chinese (China) — 中文（中国）"},
+    {"value": "zh-SG", "label": "Chinese (Singapore) — 中文（新加坡）"},
+    {"value": "zh-TW", "label": "Chinese (Taiwan) — 中文（台灣）"},
+    {"value": "hr-HR", "label": "Croatian — Hrvatski"},
+    {"value": "cs-CZ", "label": "Czech — Čeština"},
+    {"value": "da-DK", "label": "Danish — Dansk"},
+    {"value": "nl-NL", "label": "Dutch (Netherlands) — Nederlands (Nederland)"},
+    {"value": "nl-BE", "label": "Dutch (Belgium) — Nederlands (België)"},
     {"value": "en", "label": "English"},
-    {"value": "de-DE", "label": "German"},
-    {"value": "es-ES", "label": "Spanish"},
-    {"value": "fr-FR", "label": "French"},
-    {"value": "it-IT", "label": "Italian"},
-    {"value": "pt-PT", "label": "Portuguese"},
-    {"value": "ro-RO", "label": "Romanian"},
-    {"value": "nl-NL", "label": "Dutch"},
-    {"value": "id-ID", "label": "Indonesian"},
-    {"value": "ja-JP", "label": "Japanese"},
-    {"value": "ko-KR", "label": "Korean"},
-    {"value": "zh-CN", "label": "Chinese"},
+    {"value": "en-AU", "label": "English (Australia)"},
+    {"value": "en-CA", "label": "English (Canada)"},
+    {"value": "en-IN", "label": "English (India)"},
+    {"value": "en-IE", "label": "English (Ireland)"},
+    {"value": "en-NZ", "label": "English (New Zealand)"},
+    {"value": "en-ZA", "label": "English (South Africa)"},
+    {"value": "en-GB", "label": "English (United Kingdom)"},
+    {"value": "en-US", "label": "English (United States)"},
+    {"value": "et-EE", "label": "Estonian — Eesti"},
+    {"value": "tl-PH", "label": "Filipino — Tagalog"},
+    {"value": "fi-FI", "label": "Finnish — Suomi"},
+    {"value": "fr-FR", "label": "French (France) — Français (France)"},
+    {"value": "fr-BE", "label": "French (Belgium) — Français (Belgique)"},
+    {"value": "fr-CA", "label": "French (Canada) — Français (Canada)"},
+    {"value": "fr-CH", "label": "French (Switzerland) — Français (Suisse)"},
+    {"value": "de-DE", "label": "German (Germany) — Deutsch (Deutschland)"},
+    {"value": "de-AT", "label": "German (Austria) — Deutsch (Österreich)"},
+    {"value": "de-CH", "label": "German (Switzerland) — Deutsch (Schweiz)"},
+    {"value": "el-GR", "label": "Greek — Ελληνικά"},
+    {"value": "he-IL", "label": "Hebrew — עברית"},
+    {"value": "hi-IN", "label": "Hindi — हिन्दी"},
+    {"value": "hu-HU", "label": "Hungarian — Magyar"},
+    {"value": "is-IS", "label": "Icelandic — Íslenska"},
+    {"value": "id-ID", "label": "Indonesian — Bahasa Indonesia"},
+    {"value": "it-IT", "label": "Italian — Italiano"},
+    {"value": "ja-JP", "label": "Japanese — 日本語"},
+    {"value": "ko-KR", "label": "Korean — 한국어"},
+    {"value": "lv-LV", "label": "Latvian — Latviešu"},
+    {"value": "lt-LT", "label": "Lithuanian — Lietuvių"},
+    {"value": "ms-MY", "label": "Malay — Bahasa Melayu"},
+    {"value": "nb-NO", "label": "Norwegian Bokmål — Norsk bokmål"},
+    {"value": "fa-IR", "label": "Persian — فارسی"},
+    {"value": "pl-PL", "label": "Polish — Polski"},
+    {"value": "pt-PT", "label": "Portuguese (Portugal) — Português (Portugal)"},
+    {"value": "pt-BR", "label": "Portuguese (Brazil) — Português (Brasil)"},
+    {"value": "ro-RO", "label": "Romanian — Română"},
+    {"value": "ru-RU", "label": "Russian — Русский"},
+    {"value": "sr-RS", "label": "Serbian — Српски / Srpski"},
+    {"value": "sk-SK", "label": "Slovak — Slovenčina"},
+    {"value": "sl-SI", "label": "Slovenian — Slovenščina"},
+    {"value": "es-ES", "label": "Spanish (Spain) — Español (España)"},
+    {"value": "es-AR", "label": "Spanish (Argentina) — Español (Argentina)"},
+    {"value": "es-CL", "label": "Spanish (Chile) — Español (Chile)"},
+    {"value": "es-CO", "label": "Spanish (Colombia) — Español (Colombia)"},
+    {"value": "es-MX", "label": "Spanish (Mexico) — Español (México)"},
+    {"value": "es-US", "label": "Spanish (United States) — Español (Estados Unidos)"},
+    {"value": "sv-SE", "label": "Swedish — Svenska"},
+    {"value": "ta-IN", "label": "Tamil — தமிழ்"},
+    {"value": "th-TH", "label": "Thai — ไทย"},
+    {"value": "tr-TR", "label": "Turkish — Türkçe"},
+    {"value": "uk-UA", "label": "Ukrainian — Українська"},
+    {"value": "ur-PK", "label": "Urdu — اردو"},
+    {"value": "vi-VN", "label": "Vietnamese — Tiếng Việt"},
 ]
 STT_LANGUAGES = [option["value"] for option in STT_LANGUAGE_OPTIONS]
 DEFAULT_STT_LANGUAGE = "en-US"
 # Groq limits the prompt to 224 tokens and publishes no character limit. Four
 # characters per token is an estimate; only Groq can count the tokens exactly.
 MAX_STT_PROMPT_LENGTH = 896
-
-VISION_MODELS = [
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "qwen/qwen3.6-27b",
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-]
-DEFAULT_VISION_MODEL = VISION_MODELS[0]
 
 VOCAL_DIRECTION_NONE = "__none__"
 VOCAL_DIRECTION_OPTIONS = [
@@ -266,19 +341,24 @@ DEFAULT_SYSTEM_PROMPT = (
 )
 
 GROQ_FREE_TIER_LIMITS = {
-    "canopylabs/orpheus-v1-english": {
+    ORPHEUS_ENGLISH_MODEL: {
         "requests_per_minute": 10,
         "requests_per_day": 100,
         "tokens_per_minute": 1200,
         "tokens_per_day": 3600,
     },
-    "canopylabs/orpheus-arabic-saudi": {
+    ORPHEUS_ARABIC_MODEL: {
         "requests_per_minute": 10,
         "requests_per_day": 100,
         "tokens_per_minute": 1200,
         "tokens_per_day": 3600,
     },
 }
+
+
+def tts_sample_rates(output_format: str | None) -> Sequence[int]:
+    """Return rates supported by both Groq and the local playback encoder."""
+    return TTS_OGG_SAMPLE_RATES if output_format == "ogg" else TTS_SAMPLE_RATES
 
 
 def normalize_enabled_features(
@@ -341,17 +421,34 @@ def voice_options_for_model(model: str | None) -> list[str]:
     return list(VOICES)
 
 
-def stt_language_default(language: str | None) -> str:
-    """Return the closest configured STT language for a Home Assistant locale."""
+def _stt_locale_parts(language: str) -> tuple[str, str]:
+    """Normalise language aliases and extract the region or script."""
+    base, _, suffix = language.lower().replace("_", "-").partition("-")
+    return {"no": "nb", "fil": "tl", "iw": "he"}.get(base, base), suffix
+
+
+def stt_language_default(language: str | None, country: str | None = None) -> str:
+    """Prefer an explicit locale, then the HA country, then the language default."""
     if not language:
         return DEFAULT_STT_LANGUAGE
-    locale = language.replace("_", "-")
-    if locale in STT_LANGUAGES:
-        return locale
-    base_language = locale.split("-", 1)[0]
-    if base_language in STT_LANGUAGES:
-        return base_language
+    base, suffix = _stt_locale_parts(language)
+    first_subtag = suffix.partition("-")[0]
+    if base == "zh" and first_subtag == "hant":
+        return "zh-TW"
+    region = suffix.split("-")[-1].upper()
+    for candidate in (region, (country or "").upper()):
+        locale = f"{base}-{candidate}"
+        if first_subtag == "hans" and locale == "zh-TW":
+            continue
+        if locale in STT_LANGUAGES:
+            return locale
     for supported_language in STT_LANGUAGES:
-        if supported_language.split("-", 1)[0] == base_language:
+        if supported_language.split("-", 1)[0] == base:
             return supported_language
     return DEFAULT_STT_LANGUAGE
+
+
+def stt_language_hint(language: str) -> str:
+    """Convert Home Assistant locales and custom action hints to Whisper codes."""
+    base, _ = _stt_locale_parts(language)
+    return "no" if base == "nb" else base

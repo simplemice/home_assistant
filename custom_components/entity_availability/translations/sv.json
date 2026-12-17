@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Enheter som övervakas för tillgänglighet. Dessa är helt övervakade och ingår i alla KPI:er och aviseringar.",
-          "non_essential_entities": "Enheter som inte påverkar gruppens hälsostatus. Synliga på kortet och räknade i totaler, men uteslutna från alla KPI:er (tillgänglighet %, antal offline, MTBF, MTTR) och utlöser aldrig aviseringar. Använd för enheter där driftstopp är acceptabelt — en TV, en skrivare, en säsongsenhet."
+          "non_essential_entities": "Enheter som inte påverkar gruppens hälsostatus. Synliga på kortet och räknade i totaler, men uteslutna från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. Använd för enheter där driftstopp är acceptabelt — en TV, en skrivare, en säsongsenhet."
         }
       },
       "combined": {
@@ -26,6 +26,19 @@
         "description": "Välj hur varje grupp ska klassificeras: Ej inkluderad, Inkluderad med gruppens egna inställningar, eller åsidosätt till Väsentlig eller Icke-väsentlig.",
         "data": {
           "combined_name": "Namn på kombinerad grupp"
+        }
+      },
+      "label_group": {
+        "title": "Skapa etikettgrupp",
+        "description": "Övervaka varje entitet som bär en etikett. Medlemskapet uppdateras automatiskt när du lägger till eller tar bort etiketten på entiteter och enheter.",
+        "data": {
+          "group_name": "Gruppnamn",
+          "labels": "Etiketter att övervaka",
+          "non_essential_label": "Icke-väsentliga etiketter"
+        },
+        "data_description": {
+          "labels": "Varje entitet som bär någon av dessa etiketter — direkt eller via sin enhet — övervakas. Gruppen löses upp på nytt automatiskt när du märker eller avmärker entiteter och enheter.",
+          "non_essential_label": "Enheter med någon av dessa etiketter övervakas SOM icke-väsentliga: visas och räknas i totaler, men utesluts från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. De läggs till som medlemmar även utan huvudetikett. Lämna tomt för att behandla varje medlem som väsentlig."
         }
       },
       "monitoring": {
@@ -77,6 +90,7 @@
       "empty_group_name": "Gruppnamnet kan inte vara tomt.",
       "no_entities": "Du måste välja minst en entitet.",
       "not_enough_groups_selected": "Välj minst två grupper att kombinera.",
+      "no_labels": "Du måste välja minst en etikett.",
       "duplicate_entities": "Samma entitet kan inte finnas i båda listorna. Ta bort dubbletter innan du sparar.",
       "collapse_requires_device_names": "Att slå ihop entiteter per enhet kräver att „Visa enhetsnamn“ är påslaget.",
       "already_configured": "En grupp med detta namn finns redan."
@@ -94,6 +108,8 @@
         "data": {
           "entities": "Entiteter att övervaka",
           "non_essential_entities": "Icke-väsentliga enheter",
+          "labels": "Etiketter att övervaka",
+          "non_essential_label": "Icke-väsentliga etiketter",
           "bad_states": "Tillstånd som anses offline",
           "cooldown": "Väntetid (sekunder)",
           "staleness_threshold": "Inaktivitetsgräns (minuter, 0 = inaktiverad)",
@@ -106,7 +122,9 @@
           "signal_enabled": "Aktivera övervakning av signalstyrka"
         },
         "data_description": {
-          "non_essential_entities": "Enheter som visas och räknas på kortet men utesluts från alla KPI:er (antal offline, tillgänglighet %, MTBF, MTTR) och aviseringar. Användbart för enheter som förväntas vara offline (TV i standby, skrivare avstängd mellan jobb).",
+          "non_essential_entities": "Enheter som inte påverkar gruppens hälsostatus. Synliga på kortet och räknade i totaler, men uteslutna från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. Använd för enheter där driftstopp är acceptabelt — en TV, en skrivare, en säsongsenhet.",
+          "labels": "Varje entitet som bär någon av dessa etiketter — direkt eller via sin enhet — övervakas. Gruppen löses upp på nytt automatiskt när du märker eller avmärker entiteter och enheter.",
+          "non_essential_label": "Enheter med någon av dessa etiketter övervakas SOM icke-väsentliga: visas och räknas i totaler, men utesluts från tillgänglighet %, antal offline, MTBF, MTTR och de viktigaste problemsensorerna (som har separata icke-väsentliga versioner). Händelser utlöses fortfarande för dem i den här gruppen; kombinerade grupper vidarebefordrar endast väsentliga enheter. De läggs till som medlemmar även utan huvudetikett. Lämna tomt för att behandla varje medlem som väsentlig.",
           "bad_states": "Entitetstillstånd som indikerar att en entitet är offline (t.ex. unavailable, unknown).",
           "cooldown": "Hur länge (i sekunder) en entitet måste vara i ett dåligt tillstånd innan den markeras som offline. Förhindrar falska larm vid korta frånkopplingar.",
           "staleness_threshold": "Om en entitet inte har ändrat tillstånd på detta antal minuter markeras den som försämrad. Ställ in 0 för att inaktivera.",
@@ -145,7 +163,9 @@
       "collapse_requires_device_names": "Att slå ihop entiteter per enhet kräver att „Visa enhetsnamn“ är påslaget.",
       "already_configured": "En grupp med detta namn finns redan.",
       "empty_group_name": "Gruppnamnet kan inte vara tomt.",
-      "not_enough_groups_selected": "Välj minst två grupper att kombinera."
+      "not_enough_groups_selected": "Välj minst två grupper att kombinera.",
+      "no_labels": "Du måste välja minst en etikett.",
+      "no_entities": "Du måste välja minst en entitet."
     },
     "abort": {
       "not_enough_groups": "Den här kombinerade gruppen har inte längre tillräckligt många källgrupper inlästa. Lägg till fler grupper först."
@@ -284,7 +304,8 @@
     "entry_type": {
       "options": {
         "group": "Övervaka entiteter",
-        "combined_group": "Kombinera grupper"
+        "combined_group": "Kombinera grupper",
+        "label_group": "Övervaka efter etikett"
       }
     },
     "combined_group_override": {

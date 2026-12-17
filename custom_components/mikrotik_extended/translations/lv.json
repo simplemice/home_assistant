@@ -65,7 +65,9 @@
           "sensor_containers": "Konteineru sensori",
           "sensor_environment": "Vides mainīgo sensori",
           "sensor_filter": "Filtra slēdži",
+          "sensor_interface_lists": "Saskarņu sarakstu dalībnieku slēdži",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 ugunsmūra slēdži",
           "sensor_kidcontrol": "Bērnu kontrole",
           "sensor_lte": "LTE / 5G modema sensori",
           "sensor_mangle": "Mangle slēdži",
@@ -90,7 +92,9 @@
           "sensor_containers": "Sensors un slēdzis katram konteineram — Docker veida konteineru uzraudzībai un palaišanai/apturēšanai.",
           "sensor_environment": "Sensori RouterOS vides mainīgajiem.",
           "sensor_filter": "Slēdzis katram Filter noteikumam — ugunsmūra filtra noteikumu iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram filtra noteikumam.",
+          "sensor_interface_lists": "Slēdzis katram saskarņu saraksta dalībniekam dalībnieka iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram saskarņu saraksta dalībniekam.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Slēdzis katram IPv6 ugunsmūra noteikumam (filter, raw, NAT un mangle) noteikuma iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram IPv6 ugunsmūra noteikumam.",
           "sensor_kidcontrol": "Slēdži Kid Control ierīču profiliem (interneta piekļuves pauzēšana/atsākšana).",
           "sensor_lte": "Sensori katram LTE vai 5G modemam: operators, piekļuves tehnoloģija, signāla līmeņi (RSSI, RSRP, RSRQ, SINR, CQI) un joslas. Viens papildu vaicājums katram modemam katrā ciklā; maršrutētājs bez modema netiek vaicāts.",
           "sensor_mangle": "Slēdzis katram Mangle noteikumam — pakešu marķēšanas noteikumu iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram Mangle noteikumam.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Konteineru sensori",
           "sensor_environment": "Vides mainīgo sensori",
           "sensor_filter": "Filtra slēdži",
+          "sensor_interface_lists": "Saskarņu sarakstu dalībnieku slēdži",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 ugunsmūra slēdži",
           "sensor_kidcontrol": "Bērnu kontrole",
           "sensor_lte": "LTE / 5G modema sensori",
           "sensor_mangle": "Mangle slēdži",
@@ -212,7 +218,9 @@
           "sensor_containers": "Sensors un slēdzis katram konteineram — Docker veida konteineru uzraudzībai un palaišanai/apturēšanai.",
           "sensor_environment": "Sensori RouterOS vides mainīgajiem.",
           "sensor_filter": "Slēdzis katram Filter noteikumam — ugunsmūra filtra noteikumu iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram filtra noteikumam.",
+          "sensor_interface_lists": "Slēdzis katram saskarņu saraksta dalībniekam dalībnieka iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram saskarņu saraksta dalībniekam.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Slēdzis katram IPv6 ugunsmūra noteikumam (filter, raw, NAT un mangle) noteikuma iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram IPv6 ugunsmūra noteikumam.",
           "sensor_kidcontrol": "Slēdži Kid Control ierīču profiliem (interneta piekļuves pauzēšana/atsākšana).",
           "sensor_lte": "Sensori katram LTE vai 5G modemam: operators, piekļuves tehnoloģija, signāla līmeņi (RSSI, RSRP, RSRQ, SINR, CQI) un joslas. Viens papildu vaicājums katram modemam katrā ciklā; maršrutētājs bez modema netiek vaicāts.",
           "sensor_mangle": "Slēdzis katram Mangle noteikumam — pakešu marķēšanas noteikumu iespējošanai/atspējošanai no HA. Brīdinājums: izveido vienu entītiju katram Mangle noteikumam.",
@@ -249,6 +257,10 @@
       "title": "Nepietiekamas API atļaujas {host}",
       "description": "RouterOS lietotājam **{username}** maršrutētājā **{host}** trūkst šādas atļaujas: **{missing}**.\n\nDažas integrācijas funkcijas nedarbosies (slēdži, pārstartēšanas poga, Kid Control automātiskā iestatīšana). Lai to novērstu, pievienojiet trūkstošās politikas lietotāja grupai maršrutētājā:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Kārtulas maršrutētājā {host}, kuras nevar atšķirt",
+      "description": "Maršrutētājā **{host}** izvēlnē **{menus}** ir kārtulas, kas ir vienādas vai kurām ir viens un tas pats komentārs. Home Assistant to slēdžus var atšķirt tikai pēc numura, kas atbilst secībai, kādā kārtulas tika ieraudzītas pirmo reizi.\n\nNumurs paliek pie savas kārtulas arī tad, kad Home Assistant tiek pārstartēts. Slēdzis var sākt vadīt citu kārtulu tikai tad, ja kārtulas maršrutētājā tiek izveidotas no jauna, piemēram, pēc konfigurācijas atiestatīšanas vai dublējuma atjaunošanas, vai ja saglabātie numuri tiek zaudēti.\n\nPiešķiriet katrai no šīm kārtulām maršrutētājā savu komentāru. Tad slēdži paliek pie savām kārtulām un šis ziņojums pazūd."
+    },
     "encoding_entity_ids": {
       "title": "Entītiju ID joprojām satur nesalasāmu tekstu ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} noraidīja izmaiņu {target}. Maršrutētāja iemesls ir žurnālā."

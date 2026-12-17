@@ -65,7 +65,9 @@
           "sensor_containers": "Αισθητήρες container",
           "sensor_environment": "Αισθητήρες μεταβλητών περιβάλλοντος",
           "sensor_filter": "Διακόπτες φίλτρου",
+          "sensor_interface_lists": "Διακόπτες μελών λιστών διεπαφών",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Διακόπτες τείχους προστασίας IPv6",
           "sensor_kidcontrol": "Γονικός έλεγχος",
           "sensor_lte": "Αισθητήρες μόντεμ LTE / 5G",
           "sensor_mangle": "Διακόπτες Mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "Αισθητήρας και διακόπτης ανά container για παρακολούθηση και εκκίνηση/διακοπή containers τύπου Docker.",
           "sensor_environment": "Αισθητήρες για μεταβλητές περιβάλλοντος RouterOS.",
           "sensor_filter": "Διακόπτης ανά κανόνα Filter για ενεργοποίηση/απενεργοποίηση κανόνων τείχους προστασίας από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά κανόνα φίλτρου.",
+          "sensor_interface_lists": "Διακόπτης ανά μέλος λίστας διεπαφών για ενεργοποίηση/απενεργοποίηση του μέλους από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά μέλος λίστας διεπαφών.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Διακόπτης ανά κανόνα τείχους προστασίας IPv6 (filter, raw, NAT και mangle) για ενεργοποίηση/απενεργοποίηση του κανόνα από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά κανόνα τείχους προστασίας IPv6.",
           "sensor_kidcontrol": "Διακόπτες για προφίλ συσκευών Kid Control (παύση/συνέχεια πρόσβασης στο διαδίκτυο).",
           "sensor_lte": "Αισθητήρες ανά μόντεμ LTE ή 5G: πάροχος, τεχνολογία πρόσβασης, στάθμες σήματος (RSSI, RSRP, RSRQ, SINR, CQI) και ζώνες. Ένα επιπλέον ερώτημα ανά μόντεμ σε κάθε κύκλο· δεν γίνεται ερώτημα σε δρομολογητή χωρίς μόντεμ.",
           "sensor_mangle": "Διακόπτης ανά κανόνα Mangle για ενεργοποίηση/απενεργοποίηση κανόνων σήμανσης πακέτων από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά κανόνα Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Αισθητήρες container",
           "sensor_environment": "Αισθητήρες μεταβλητών περιβάλλοντος",
           "sensor_filter": "Διακόπτες φίλτρου",
+          "sensor_interface_lists": "Διακόπτες μελών λιστών διεπαφών",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Διακόπτες τείχους προστασίας IPv6",
           "sensor_kidcontrol": "Γονικός έλεγχος",
           "sensor_lte": "Αισθητήρες μόντεμ LTE / 5G",
           "sensor_mangle": "Διακόπτες Mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "Αισθητήρας και διακόπτης ανά container για παρακολούθηση και εκκίνηση/διακοπή containers τύπου Docker.",
           "sensor_environment": "Αισθητήρες για μεταβλητές περιβάλλοντος RouterOS.",
           "sensor_filter": "Διακόπτης ανά κανόνα Filter για ενεργοποίηση/απενεργοποίηση κανόνων τείχους προστασίας από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά κανόνα φίλτρου.",
+          "sensor_interface_lists": "Διακόπτης ανά μέλος λίστας διεπαφών για ενεργοποίηση/απενεργοποίηση του μέλους από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά μέλος λίστας διεπαφών.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Διακόπτης ανά κανόνα τείχους προστασίας IPv6 (filter, raw, NAT και mangle) για ενεργοποίηση/απενεργοποίηση του κανόνα από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά κανόνα τείχους προστασίας IPv6.",
           "sensor_kidcontrol": "Διακόπτες για προφίλ συσκευών Kid Control (παύση/συνέχεια πρόσβασης στο διαδίκτυο).",
           "sensor_lte": "Αισθητήρες ανά μόντεμ LTE ή 5G: πάροχος, τεχνολογία πρόσβασης, στάθμες σήματος (RSSI, RSRP, RSRQ, SINR, CQI) και ζώνες. Ένα επιπλέον ερώτημα ανά μόντεμ σε κάθε κύκλο· δεν γίνεται ερώτημα σε δρομολογητή χωρίς μόντεμ.",
           "sensor_mangle": "Διακόπτης ανά κανόνα Mangle για ενεργοποίηση/απενεργοποίηση κανόνων σήμανσης πακέτων από το HA. Προειδοποίηση: δημιουργεί μία οντότητα ανά κανόνα Mangle.",
@@ -249,6 +257,10 @@
       "title": "Ανεπαρκή δικαιώματα API για {host}",
       "description": "Ο χρήστης RouterOS **{username}** στον δρομολογητή **{host}** δεν έχει τα παρακάτω δικαιώματα: **{missing}**.\n\nΟρισμένες λειτουργίες ενσωμάτωσης δεν θα λειτουργήσουν (διακόπτες, κουμπί επανεκκίνησης, αυτόματη ρύθμιση Kid Control). Για να το διορθώσετε, προσθέστε τις ελλείπουσες πολιτικές στην ομάδα χρήστη στον δρομολογητή:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Κανόνες στο {host} που δεν ξεχωρίζουν μεταξύ τους",
+      "description": "Ο δρομολογητής **{host}** έχει στο **{menus}** κανόνες που είναι πανομοιότυποι ή έχουν το ίδιο σχόλιο. Το Home Assistant μπορεί να ξεχωρίσει τους διακόπτες τους μόνο με έναν αριθμό, ο οποίος ακολουθεί τη σειρά με την οποία είδε για πρώτη φορά τους κανόνες.\n\nΟ αριθμός μένει στον κανόνα του, ακόμη και όταν το Home Assistant επανεκκινείται. Ένας διακόπτης μπορεί να καταλήξει να ελέγχει διαφορετικό κανόνα μόνο όταν οι κανόνες δημιουργηθούν ξανά στον δρομολογητή, για παράδειγμα μετά από επαναφορά των ρυθμίσεων ή επαναφορά αντιγράφου ασφαλείας, ή όταν χαθούν οι αποθηκευμένοι αριθμοί.\n\nΔώστε σε καθέναν από αυτούς τους κανόνες ένα δικό του σχόλιο στον δρομολογητή. Τότε οι διακόπτες μένουν στους κανόνες τους και αυτό το μήνυμα εξαφανίζεται."
+    },
     "encoding_entity_ids": {
       "title": "Τα αναγνωριστικά οντοτήτων εξακολουθούν να περιέχουν μη αναγνώσιμο κείμενο ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "Ο {host} απέρριψε την αλλαγή στο {target}. Ο λόγος του δρομολογητή βρίσκεται στο αρχείο καταγραφής."

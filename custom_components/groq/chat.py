@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Sized
 from contextvars import copy_context
-from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -14,7 +14,12 @@ from homeassistant.components import conversation
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import llm
 
-from .api import ChatCompletionResult, TextGenerationRequest
+from .api import (
+    ChatCompletionResult,
+    TextGenerationRequest,
+    decode_finite_json,
+    large_tool_arguments,
+)
 from .attachments import (
     ImageAttachmentBudget,
     ImageAttachmentBudgetExceeded,
@@ -24,7 +29,11 @@ from .attachments import (
 )
 from .errors import GroqResponseError, translated_error
 from .feature_registry import GroqFeature
-from .json_utils import JSON_EXECUTOR_THRESHOLD, estimated_json_size_exceeds
+from .json_utils import (
+    JSON_EXECUTOR_THRESHOLD,
+    copy_json_object,
+    estimated_json_size_exceeds,
+)
 from .model_registry import GroqModelRegistry
 from .text_generation import _serialized_json_string_token_estimate
 
@@ -46,7 +55,8 @@ def prepare_tool_round(
     return replace(request, tool_choice="none"), True
 
 
-def tool_calls_for_completion(
+async def async_tool_calls_for_completion(
+    hass: HomeAssistant,
     request: TextGenerationRequest,
     result: ChatCompletionResult,
     *,
@@ -55,7 +65,11 @@ def tool_calls_for_completion(
     """Validate the tool round and allow only functions exposed in the request."""
     if final_tool_round and (result.tool_calls or not result.text.strip()):
         raise translated_error("Groq exceeded the tool-call limit", "tool_call_limit")
-    tool_calls = _result_tool_calls(result)
+    tool_calls = (
+        await hass.async_add_executor_job(_result_tool_calls, result)
+        if large_tool_arguments(result.tool_calls)
+        else _result_tool_calls(result)
+    )
     if tool_calls:
         allowed_tools = {
             tool["function"]["name"]
@@ -68,6 +82,46 @@ def tool_calls_for_completion(
 
 
 @dataclass(slots=True)
+class _SystemPromptIndex:
+    """Index system instructions across turns on HA's append-only chat history."""
+
+    positions: list[int] = field(default_factory=list)
+    content_identity: int = 0
+    scanned_count: int = 0
+    last_scanned: Any = None
+
+    def system_instructions(self, content: list[Any]) -> list[dict[str, Any]]:
+        """Read HA's replaceable first item and index newly appended instructions."""
+        if (
+            id(content) != self.content_identity
+            or len(content) < self.scanned_count
+            or (
+                self.scanned_count > 1
+                and content[self.scanned_count - 1] is not self.last_scanned
+            )
+        ):
+            self.positions.clear()
+            self.scanned_count = 0
+
+        for position in range(max(1, self.scanned_count), len(content)):
+            if _content_role(content[position]) == "system":
+                self.positions.append(position)
+        self.content_identity = id(content)
+        self.scanned_count = len(content)
+        self.last_scanned = content[-1] if self.scanned_count > 1 else None
+
+        messages: list[dict[str, Any]] = []
+        if content and _content_role(content[0]) == "system":
+            if prompt := _content_text(content[0]):
+                messages.append({"role": "system", "content": prompt})
+        for position in self.positions:
+            item = content[position]
+            if _content_role(item) == "system" and (prompt := _content_text(item)):
+                messages.append({"role": "system", "content": prompt})
+        return messages
+
+
+@dataclass(slots=True)
 class ChatHistoryCache:
     """Reuse completed log content while a single tool loop appends messages."""
 
@@ -76,25 +130,21 @@ class ChatHistoryCache:
     )
     tool_payloads: dict[tuple[int, bool], tuple[Any, str]] = field(default_factory=dict)
     string_estimates: dict[int, tuple[str, int]] = field(default_factory=dict)
-    system_messages: list[dict[str, Any]] = field(default_factory=list)
-    scanned_count: int = 0
+    system_index: _SystemPromptIndex = field(default_factory=_SystemPromptIndex)
 
-    def system_instructions(self, content: list[Any]) -> list[dict[str, Any]]:
-        """Read HA's replaceable first item and scan newly appended instructions."""
-        if len(content) < self.scanned_count:
-            self.system_messages.clear()
-            self.scanned_count = 0
-        for index in range(max(1, self.scanned_count), len(content)):
-            item = content[index]
-            if _content_role(item) == "system" and (prompt := _content_text(item)):
-                self.system_messages.append({"role": "system", "content": prompt})
-        self.scanned_count = len(content)
-        messages: list[dict[str, Any]] = []
-        if content and _content_role(content[0]) == "system":
-            if prompt := _content_text(content[0]):
-                messages.append({"role": "system", "content": prompt})
-        messages.extend(message.copy() for message in self.system_messages)
-        return messages
+    def system_instructions(
+        self, chat_log: conversation.ChatLog
+    ) -> list[dict[str, Any]]:
+        """Let the native log own the lightweight index for its session lifetime."""
+        if not isinstance(chat_log, conversation.ChatLog):
+            return self.system_index.system_instructions(chat_log.content)
+        index: _SystemPromptIndex | None = getattr(
+            chat_log, "_groq_system_prompt_index", None
+        )
+        if index is None:
+            index = _SystemPromptIndex()
+            setattr(chat_log, "_groq_system_prompt_index", index)
+        return index.system_instructions(chat_log.content)
 
     async def async_serialize_tool(
         self,
@@ -321,7 +371,7 @@ def _chat_log_history(
     cache: ChatHistoryCache,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Build descriptors for system instructions and the retained history tail."""
-    system_messages = cache.system_instructions(chat_log.content)
+    system_messages = cache.system_instructions(chat_log)
     selected: list[tuple[Any, str]] = []
     newest_user_offset = next(
         (
@@ -392,7 +442,7 @@ async def _async_chat_log_messages(
 ) -> list[dict[str, Any]]:
     """Return OpenAI-compatible messages, including supported image attachments."""
     cache = history_cache if history_cache is not None else ChatHistoryCache()
-    budget = ImageAttachmentBudget()
+    budget = ImageAttachmentBudget.for_model(model)
     system_messages, turn_messages = _chat_log_history(chat_log, cache)
     # HA normally already added the current input. Match the latest user turn,
     # not an identical prompt from an older conversation turn.
@@ -467,6 +517,20 @@ def _chat_log_tools(chat_log: conversation.ChatLog) -> list[dict[str, Any]] | No
     return [_format_tool(tool, custom_serializer) for tool in tools]
 
 
+def _has_nonfinite_number(arguments: dict[str, Any]) -> bool:
+    """Reject NaN, infinities and overflow in decoded or inline tool arguments."""
+    pending = list(arguments.values())
+    while pending:
+        value = pending.pop()
+        if isinstance(value, float) and not math.isfinite(value):
+            return True
+        if isinstance(value, dict):
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
+
+
 def _result_tool_calls(result: ChatCompletionResult) -> list[llm.ToolInput]:
     """Return Home Assistant tool inputs from a Groq chat completion result."""
     raw_tool_calls = result.tool_calls or []
@@ -475,41 +539,40 @@ def _result_tool_calls(result: ChatCompletionResult) -> list[llm.ToolInput]:
     call_ids: set[str] = set()
     for tool_call in raw_tool_calls:
         function = tool_call.get("function")
-        if not isinstance(function, dict):
-            continue
+        if tool_call.get("type", "function") != "function" or not isinstance(
+            function, dict
+        ):
+            raise GroqResponseError("Groq returned an invalid tool function")
         tool_name = function.get("name")
-        if not isinstance(tool_name, str):
-            continue
-        wire_arguments = function.get("arguments", {})
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise GroqResponseError("Groq returned an invalid tool name")
+        wire_arguments = function.get("arguments")
         if isinstance(wire_arguments, str):
             # Decode an independent copy for tools that mutate their arguments.
             try:
-                tool_args = json.loads(wire_arguments) if wire_arguments else {}
-            except json.JSONDecodeError as err:
-                raise translated_error(
-                    "Groq returned malformed tool arguments",
-                    "invalid_request_options",
+                tool_args = decode_finite_json(wire_arguments)
+            except (ValueError, RecursionError) as err:
+                raise GroqResponseError(
+                    "Groq returned malformed tool arguments"
                 ) from err
         else:
             tool_args = wire_arguments
         call_id = tool_call.get("id")
         if (
             not isinstance(tool_args, dict)
+            or (
+                not isinstance(wire_arguments, str) and _has_nonfinite_number(tool_args)
+            )
             or not isinstance(call_id, str)
-            or not call_id
+            or not call_id.strip()
             or call_id in call_ids
         ):
-            raise translated_error(
-                "Groq returned invalid tool arguments or tool-call ids",
-                "invalid_request_options",
+            raise GroqResponseError(
+                "Groq returned invalid tool arguments or tool-call ids"
             )
         call_ids.add(call_id)
         if not isinstance(wire_arguments, str):
-            try:
-                tool_args = deepcopy(tool_args)
-            except RecursionError:
-                # Python's JSON decoder accepts deeper arguments than deepcopy.
-                tool_args = json.loads(json.dumps(tool_args))
+            tool_args = copy_json_object(tool_args)
         tool_inputs.append(
             llm.ToolInput(
                 tool_name=tool_name,

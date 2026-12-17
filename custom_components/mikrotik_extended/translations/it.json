@@ -65,7 +65,9 @@
           "sensor_containers": "Sensori container",
           "sensor_environment": "Sensori di variabili d'ambiente",
           "sensor_filter": "Interruttori del filtro",
+          "sensor_interface_lists": "Interruttori dei membri delle liste di interfacce",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Interruttori del firewall IPv6",
           "sensor_kidcontrol": "Controllo genitori",
           "sensor_lte": "Sensori del modem LTE / 5G",
           "sensor_mangle": "Interruttori Mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "Sensore e interruttore per container per monitorare e avviare/fermare container simili a Docker.",
           "sensor_environment": "Sensori per le variabili d'ambiente di RouterOS.",
           "sensor_filter": "Interruttore per ogni regola di filtro per abilitare/disabilitare le regole firewall da HA. Attenzione: crea un'entità per ogni regola di filtro.",
+          "sensor_interface_lists": "Interruttore per ogni membro di una lista di interfacce per abilitare/disabilitare il membro da HA. Attenzione: crea un'entità per ogni membro di una lista di interfacce.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Interruttore per ogni regola del firewall IPv6 (filter, raw, NAT e mangle) per abilitare/disabilitare la regola da HA. Attenzione: crea un'entità per ogni regola del firewall IPv6.",
           "sensor_kidcontrol": "Interruttori per i profili dispositivo di Kid Control (pausa/ripresa accesso a Internet).",
           "sensor_lte": "Sensori per ogni modem LTE o 5G: operatore, tecnologia di accesso, livelli del segnale (RSSI, RSRP, RSRQ, SINR, CQI) e bande. Una richiesta in più per modem a ogni ciclo; un router senza modem non viene interrogato.",
           "sensor_mangle": "Interruttore per ogni regola Mangle per abilitare/disabilitare le regole di marcatura pacchetti da HA. Attenzione: crea un'entità per ogni regola Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Sensori container",
           "sensor_environment": "Sensori di variabili d'ambiente",
           "sensor_filter": "Interruttori del filtro",
+          "sensor_interface_lists": "Interruttori dei membri delle liste di interfacce",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Interruttori del firewall IPv6",
           "sensor_kidcontrol": "Controllo genitori",
           "sensor_lte": "Sensori del modem LTE / 5G",
           "sensor_mangle": "Interruttori Mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "Sensore e interruttore per container per monitorare e avviare/fermare container simili a Docker.",
           "sensor_environment": "Sensori per le variabili d'ambiente di RouterOS.",
           "sensor_filter": "Interruttore per ogni regola di filtro per abilitare/disabilitare le regole firewall da HA. Attenzione: crea un'entità per ogni regola di filtro.",
+          "sensor_interface_lists": "Interruttore per ogni membro di una lista di interfacce per abilitare/disabilitare il membro da HA. Attenzione: crea un'entità per ogni membro di una lista di interfacce.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Interruttore per ogni regola del firewall IPv6 (filter, raw, NAT e mangle) per abilitare/disabilitare la regola da HA. Attenzione: crea un'entità per ogni regola del firewall IPv6.",
           "sensor_kidcontrol": "Interruttori per i profili dispositivo di Kid Control (pausa/ripresa accesso a Internet).",
           "sensor_lte": "Sensori per ogni modem LTE o 5G: operatore, tecnologia di accesso, livelli del segnale (RSSI, RSRP, RSRQ, SINR, CQI) e bande. Una richiesta in più per modem a ogni ciclo; un router senza modem non viene interrogato.",
           "sensor_mangle": "Interruttore per ogni regola Mangle per abilitare/disabilitare le regole di marcatura pacchetti da HA. Attenzione: crea un'entità per ogni regola Mangle.",
@@ -249,6 +257,10 @@
       "title": "Autorizzazioni API insufficienti per {host}",
       "description": "All'utente RouterOS **{username}** sul router **{host}** mancano i seguenti permessi: **{missing}**.\n\nAlcune funzionalità dell'integrazione non funzioneranno (interruttori, pulsante di riavvio, configurazione automatica di Kid Control). Per risolvere, aggiungi le policy mancanti al gruppo dell'utente sul router:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Regole su {host} che non si possono distinguere",
+      "description": "Il router **{host}** ha in **{menus}** regole identiche o con lo stesso commento. Home Assistant può distinguere i loro interruttori solo con un numero, che segue l'ordine in cui le regole sono state viste la prima volta.\n\nIl numero resta con la sua regola, anche quando Home Assistant viene riavviato. Un interruttore può ritrovarsi a comandare un'altra regola solo se le regole vengono ricreate sul router, per esempio dopo un ripristino della configurazione o di un backup, oppure se i numeri salvati vanno persi.\n\nAssegna a ciascuna di queste regole un commento proprio sul router. Gli interruttori restano così legati alle loro regole e questo messaggio scompare."
+    },
     "encoding_entity_ids": {
       "title": "Gli ID entità contengono ancora testo illeggibile ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} ha rifiutato la modifica a {target}. Il motivo del router è nel registro."

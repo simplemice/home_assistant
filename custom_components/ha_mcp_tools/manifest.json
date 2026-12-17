@@ -3,15 +3,21 @@
     "name": "HA-MCP \u2014 Manage Home Assistant with AI",
     "after_dependencies": [
         "backup",
+        "blueprint",
         "cloud",
-        "config",
         "energy",
         "frontend",
+        "hassio",
         "http",
         "logbook",
+        "logger",
         "lovelace",
         "network",
-        "recorder"
+        "recorder",
+        "search",
+        "system_log",
+        "template",
+        "trace"
     ],
     "categories": [
         "ai_voice",
@@ -23,6 +29,9 @@
     ],
     "config_flow": true,
     "dependencies": [
+        "config",
+        "llm",
+        "repairs",
         "webhook"
     ],
     "documentation": "https://github.com/homeassistant-ai/ha-mcp",
@@ -32,7 +41,7 @@
         "mcp>=1.24.0",
         "ruamel.yaml>=0.18.0",
         "voluptuous-openapi>=0.4.1",
-        "ha-mcp==9.2.0"
+        "ha-mcp==9.5.0"
     ],
-    "version": "9.2.0"
+    "version": "9.5.0"
 }

@@ -47,35 +47,25 @@
             "wrong_api_key": "Cheie API nevalidă. Vă rugăm să introduceți o cheie API validă.",
             "invalid_url": "URL nevalid. Vă rugăm să introduceți un URL valid.",
             "invalid_enabled_features": "Una sau mai multe caracteristici selectate nu sunt acceptate.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "Modelul selectat nu acceptă opțiuni de raționament.",
-            "unsupported_prompt_caching_model": "Modelul selectat nu acceptă stocarea în cache a răspunsurilor locale.",
-            "unsupported_structured_outputs_model": "Modelul selectat nu acceptă ieșiri structurate.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "Opțiunile suplimentare ale corpului cererii nu pot suprascrie modelul, mesajele sau fluxul. Utilizați în schimb câmpurile dedicate.",
-            "max_completion_tokens_exceeded": "Modelul selectat nu acceptă atât de multe jetoane de finalizare maxime.",
-            "invalid_voice": "Vocea selectată nu este disponibilă pentru modelul selectat.",
-            "select_voice_for_model": "Selectați o voce pentru modelul selectat.",
             "required": "Acest câmp este obligatoriu.",
             "unknown": "Eroare neașteptată la validarea cheii API. Vă rugăm să încercați din nou.",
-            "unknown_error": "Eroare neașteptată — vă rugăm să încercați din nou.",
-            "ffmpeg_required": "Instalați ffmpeg pentru a activa această opțiune.",
-            "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Eroare neașteptată — vă rugăm să încercați din nou."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Nu s-a putut conecta la Groq. Verificați conexiunea la rețea și încercați din nou.",
+            "duplicate_api_key": "Un alt cont Groq utilizează deja această cheie API.",
+            "invalid_auth": "Cheie Groq API nevalidă. Vă rugăm să introduceți o cheie validă.",
+            "unknown": "Eroare neașteptată la validarea cheii API. Vă rugăm să încercați din nou."
+        },
         "step": {
             "init": {
                 "title": "Configurați opțiunile Groq",
                 "data": {
-                    "api_key": "Groq API cheie"
+                    "api_key": "Groq API cheie",
+                    "reset_sample_rate": "Folosește rata de eșantionare implicită",
+                    "reset_speed": "Folosește viteza implicită"
                 },
                 "data_description": {
                     "api_key": "Cheie de înlocuire opțională API pentru acest cont Groq."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "Acest cont Groq nu are modele active compatibile cu acest serviciu. Verifică accesul la modele în consola Groq și încearcă din nou.",
                 "model_unavailable": "Modelul selectat nu mai este disponibil pentru acest serviciu. Repornește configurarea și alege un model disponibil."
             },
+            "error": {
+                "invalid_response_format": "Format de răspuns nevalid.",
+                "unsupported_reasoning_model": "Modelul selectat nu acceptă opțiuni de raționament.",
+                "unsupported_prompt_caching_model": "Modelul selectat nu acceptă stocarea în cache a răspunsurilor locale.",
+                "unsupported_structured_outputs_model": "Modelul selectat nu acceptă ieșiri structurate.",
+                "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "Opțiunile suplimentare ale corpului cererii nu pot suprascrie modelul, mesajele sau fluxul. Utilizați în schimb câmpurile dedicate.",
+                "max_completion_tokens_exceeded": "Modelul selectat nu acceptă atât de multe jetoane de finalizare maxime.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "Căutarea pe web necesită un model GPT-OSS compatibil.",
+                "browser_search_structured_output": "Căutarea pe web nu poate fi combinată cu răspunsuri structurate.",
+                "invalid_reasoning_effort": "Alege un nivel de raționament acceptat de model sau elimină reasoning_effort din opțiunile avansate ale cererii."
+            },
             "step": {
                 "text_generation": {
                     "title": "Generare text",
@@ -104,6 +109,7 @@
                         "model": "Model",
                         "system_prompt": "Solicitare de sistem",
                         "temperature": "Temperatura",
+                        "reset_temperature": "Folosește temperatura implicită",
                         "advanced_options": "Configurați opțiunile suplimentare de solicitare",
                         "protect_free_tier": "Protecție gratuită",
                         "llm_hass_api": "Home Assistant LLM API"
@@ -115,29 +121,29 @@
                         "temperature": "Controlează variația răspunsului. Valorile mai mici sunt mai previzibile; valorile mai mari sunt mai creative.",
                         "advanced_options": "Deschide controale suplimentare pentru opțiunile de solicitare de chat Groq mai puțin obișnuite.",
                         "protect_free_tier": "Când Groq raportează că acest serviciu a atins o limită de solicitare sau de simbol, Home Assistant întrerupe numai acest serviciu până la momentul de resetare a lui Groq înainte de a trimite mai multe solicitări.",
-                        "llm_hass_api": "Home Assistant LLM APIs that this Assist agent may use for tool calls. Leave empty to disable Home Assistant tool access."
+                        "llm_hass_api": "Folosiți Device control pentru configurațiile vocale Assist partajate. Folosiți Home Assistant (admin only) într-un agent separat pentru administratori. Dacă selectați ambele seturi de instrumente, întregul agent va fi disponibil doar administratorilor. Lăsați câmpul gol pentru a dezactiva accesul la instrumentele Home Assistant."
                     }
                 },
                 "text_generation_advanced": {
                     "title": "Opțiuni suplimentare pentru generarea textului",
                     "data": {
-                        "max_tokens": "Număr maxim de jetoane de finalizare",
-                        "top_p": "Sus P",
-                        "stop": "Oprire secvențe",
-                        "seed": "Sămânță",
+                        "max_tokens": "Număr maxim de tokenuri de ieșire",
+                        "top_p": "Top P",
+                        "stop": "Secvențe de oprire",
+                        "seed": "Seed",
                         "service_tier": "Nivel de serviciu",
                         "stream": "Transmiteți răspunsurile Assist",
                         "reasoning_effort": "Efort de raționament",
                         "reasoning_format": "Format de raționament",
                         "include_reasoning": "Includeți raționamentul",
                         "prompt_caching": "Cache de răspuns local",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Utilizați ieșiri structurate",
                         "schema_name": "Numele schemei",
                         "schema": "JSON schema",
                         "strict": "Mod schema strict",
                         "request_body_options": "Opțiuni suplimentare pentru corpul solicitării",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Restabilește valorile implicite pentru"
                     },
                     "data_description": {
                         "max_tokens": "Limitează numărul de jetoane pe care Groq le poate genera în răspuns.",
@@ -150,19 +156,18 @@
                         "reasoning_format": "Modul în care modelele de raționament susținute expun conținutul raționamentului.",
                         "include_reasoning": "Solicită conținut de raționament pe modelele acceptate atunci când nu este setat niciun format de raționament.",
                         "prompt_caching": "Memorează în cache răspunsurile de serviciu Home Assistant la nivel local pentru modelele acceptate.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "Solicită JSON care urmează schema configurată atunci când acest serviciu este utilizat pentru generarea de date.",
                         "schema_name": "Un identificator scurt trimis către Groq cu schema.",
                         "schema": "JSON Schema obiect trimis ca response_format.json_schema.schema.",
                         "strict": "Utilizează decodarea constrânsă Groq atunci când modelul selectat acceptă ieșiri structurate stricte.",
-                        "request_body_options": "Obiect JSON fuzionat în corpul solicitării de finalizare a chatului. Utilizați acest câmp pentru fiecare opțiune de creare a corpului de chat Groq care nu este afișată ca un câmp dedicat, inclusiv citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "Obiect JSON fuzionat în corpul solicitării de finalizare a chatului. Utilizați acest câmp pentru fiecare opțiune de creare a corpului de chat Groq care nu este afișată ca un câmp dedicat, inclusiv citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
             }
         },
         "speech_to_text": {
-            "entry_type": "Serviciul Speech-to-Text",
+            "entry_type": "Serviciu de conversie a vorbirii în text",
             "initiate_flow": {
                 "user": "Adăugați Speech-to-Text",
                 "reconfigure": "Reconfigurați Speech-to-Text"
@@ -183,7 +188,7 @@
                         "model": "Model",
                         "language": "Limba",
                         "prompt": "Vocabular și context",
-                        "protect_free_tier": "Protecție gratuită"
+                        "protect_free_tier": "Protecția planului gratuit"
                     },
                     "data_description": {
                         "name": "Un nume prietenos pentru această instanță de serviciu Speech-to-Text.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "Acest cont Groq nu are modele active compatibile cu acest serviciu. Verifică accesul la modele în consola Groq și încearcă din nou.",
                 "model_unavailable": "Modelul selectat nu mai este disponibil pentru acest serviciu. Repornește configurarea și alege un model disponibil."
             },
+            "error": {
+                "invalid_response_format": "Format de răspuns nevalid.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "Rate de eșantionare acceptate pentru OGG (Hz) — 8000, 16000, 24000, 48000. Pentru a elimina rata moștenită, selectează „Folosește rata de eșantionare implicită”.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "Vocea selectată nu este disponibilă pentru modelul selectat.",
+                "select_voice_for_model": "Selectați o voce pentru modelul selectat.",
+                "ffmpeg_required": "Instalați ffmpeg pentru a activa această opțiune."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Text-to-speech",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Protecție gratuită",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Folosește rata de eșantionare implicită",
+                        "reset_speed": "Folosește viteza implicită"
                     },
                     "data_description": {
                         "name": "Un nume prietenos pentru această instanță de serviciu Text-to-Speech.",
@@ -254,13 +271,15 @@
                         "name": "Nume",
                         "model": "Model",
                         "system_prompt": "Solicitare de sistem",
-                        "protect_free_tier": "Protecție gratuită"
+                        "protect_free_tier": "Protecție gratuită",
+                        "prompt_caching": "Cache de răspuns local"
                     },
                     "data_description": {
                         "name": "Un nume prietenos pentru această instanță de serviciu de recunoaștere a imaginilor.",
                         "model": "Modelul de viziune Groq utilizat pentru inspectarea imaginilor.",
                         "system_prompt": "Instrucțiuni opționale care ghidează modul în care se răspunde la întrebările despre imagini.",
-                        "protect_free_tier": "Când Groq raportează că acest serviciu a atins o limită de solicitare sau de simbol, Home Assistant întrerupe numai acest serviciu până la timpul de resetare a lui Groq înainte de a trimite mai multe solicitări."
+                        "protect_free_tier": "Când Groq raportează că acest serviciu a atins o limită de solicitare sau de simbol, Home Assistant întrerupe numai acest serviciu până la timpul de resetare a lui Groq înainte de a trimite mai multe solicitări.",
+                        "prompt_caching": "Reutilizează răspunsurile salvate local pentru aceeași imagine și aceeași instrucțiune."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "Configurația modelului de serviciu Groq este nevalidă",
             "description": "Serviciul Groq {service_name} este configurat să utilizeze modelul {model}, dar nu se știe că modelul respectiv acceptă {feature}. Selectați un model care acceptă acest tip de serviciu."
+        },
+        "model_terms": {
+            "title": "Verifică termenii de utilizare a modelului Groq",
+            "description": "Citește termenii de utilizare pentru {model} în consola Groq. Acceptă-i dacă ești de acord sau alege alt model pentru acest serviciu."
+        },
+        "model_permissions": {
+            "title": "Accesul la modelul Groq este restricționat",
+            "description": "Verifică dacă atât organizația, cât și proiectul tău din Groq permit utilizarea modelului {model} sau alege alt model pentru acest serviciu."
+        },
+        "model_retired": {
+            "title": "Alege un model Groq înlocuitor",
+            "description": "Groq nu mai oferă modelul {model} pentru acest cont. Configurează din nou serviciul afectat. Încearcă Qwen 3.8 pentru imagini sau GPT-OSS pentru text. Dacă ai folosit Compound, verifică separat setările de căutare pe web."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Selectați un fișier audio sau o cale audio locală"
         },
         "audio_too_large": {
-            "message": "Sunetul selectat este prea mare; dimensiunea maximă este {limit_mb} MB"
+            "message": "Sunetul selectat este prea mare; dimensiunea maximă este {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "Groq a returnat un răspuns nevalid"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "Căutarea pe web necesită un model GPT-OSS compatibil."
+        },
+        "browser_search_structured_output": {
+            "message": "Căutarea pe web nu poate fi combinată cu răspunsuri structurate."
+        },
+        "invalid_sampling_option": {
+            "message": "Corectați sau resetați opțiunea Groq salvată {option}."
+        },
+        "invalid_chat_response_format": {
+            "message": "Setați response_format la un șir de caractere sau la un obiect în care câmpul type nu este gol."
+        },
+        "registry_conflict": {
+            "message": "Un ID de entitate sau de dispozitiv Groq aparține deja altui serviciu. Rezolvați conflictul din registru înainte de a reîncărca acest cont."
+        },
+        "structured_incompatible": {
+            "message": "Răspunsurile bazate pe o schemă JSON nu pot fi combinate cu transmiterea în flux sau cu instrumente."
+        },
+        "strict_unsupported": {
+            "message": "Dezactivați modul strict sau alegeți un model compatibil."
+        },
+        "strict_schema_invalid": {
+            "message": "Pentru fiecare obiect, setați additionalProperties la false și includeți toate proprietățile în required."
+        },
+        "image_request_too_large": {
+            "message": "Solicitările cu imagini nu pot depăși 20 MB, inclusiv datele în base64, instrucțiunile și istoricul. Folosiți imagini mai mici."
+        },
+        "long_recording_format": {
+            "message": "Înregistrările lungi necesită formatul JSON fără marcaje temporale."
+        },
+        "audio_busy": {
+            "message": "Procesarea audio este ocupată. Încearcă din nou după încheierea altei sarcini."
+        },
+        "schema_required": {
+            "message": "Furnizează o schemă sau elimină strict și schema_name."
+        },
+        "long_recording_duration": {
+            "message": "Înregistrările lungi pot dura cel mult 30 de minute."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Alege un nivel de raționament acceptat de model sau elimină reasoning_effort din opțiunile avansate ale cererii."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "Schemă JSON",
+                    "description": "Schemă JSON opțională pentru răspunsuri structurate de la modele compatibile."
+                },
+                "schema_name": {
+                    "name": "Numele schemei",
+                    "description": "Nume trimis către Groq împreună cu schema. Folosiți litere, cifre, liniuțe de subliniere sau cratime."
+                },
+                "strict": {
+                    "name": "Mod strict",
+                    "description": "Impune respectarea schemei dacă modelul acceptă modul strict."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Transcrie fișierul audio",
+            "description": "Transcrie un fișier audio cu ajutorul unui serviciu Groq de conversie a vorbirii în text deja configurat.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Cont Groq",
+                    "description": "Alegeți contul Groq de utilizat. Omiteți câmpul dacă aveți un singur cont configurat."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Serviciu Groq",
+                    "description": "Selectați serviciul de conversie a vorbirii în text configurat. Când integrarea este activă, Home Assistant afișează în lista derulantă serviciile Groq încărcate."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Fișier audio",
+                    "description": "Alegeți un fișier audio din biblioteca media Home Assistant. Omiteți câmpul dacă utilizați o cale locală."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "Cale locală către fișierul audio",
+                    "description": "Calea locală opțională trebuie să fie permisă în setarea allowlist_external_dirs din Home Assistant. Omiteți câmpul dacă utilizați un fișier din biblioteca media."
                 },
                 "model": {
                     "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "description": "Puteți alege un alt model Groq de conversie a vorbirii în text. Omiteți câmpul pentru a utiliza modelul serviciului selectat."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Limbă",
+                    "description": "Puteți indica limba înregistrării pentru transcriere. Omiteți câmpul pentru a utiliza limba serviciului selectat."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Vocabular și context",
+                    "description": "Puteți oferi context sau indicații de ortografie pentru transcriere. Omiteți câmpul pentru a utiliza vocabularul și contextul serviciului selectat."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Formatul răspunsului",
+                    "description": "Formatul JSON returnează textul. Formatul JSON detaliat include și metadate despre sincronizare și calitatea vorbirii."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Marcaje temporale",
+                    "description": "Selectați marcaje temporale pentru cuvinte, segmente sau ambele. Este necesar formatul JSON detaliat."
+                },
+                "long_recording": {
+                    "name": "Înregistrare lungă",
+                    "description": "Folosește ffmpeg local pentru înregistrări de cel mult 64 MiB și 30 de minute. Încărcarea segmentelor suprapuse poate crește consumul în Groq. Este necesar formatul JSON fără marcaje temporale."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "JSON detaliat"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Cuvânt",
+                "segment": "Segment"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Număr maxim de tokenuri de ieșire",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Secvențe de oprire"
             }
         }
     }

@@ -23,7 +23,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from .api import GroqApiClient, SpeechRequest, async_preload_clientsession_helper
 from .async_utils import RequestFlight
 from .audio_files import (
-    AudioSpoolBudget,
+    AudioResourceBudget,
     async_audio_chunk_paths,
     async_communicate_audio,
     async_stop_audio_process,
@@ -38,10 +38,8 @@ from .const import (
     CONF_PROTECT_FREE_TIER,
     CONF_RESPONSE_FORMAT,
     CONF_SAMPLE_RATE,
-    CONF_SERVICE_TYPE,
     CONF_SPEED,
     CONF_SUBENTRY_ID,
-    CONF_URL,
     CONF_VOCAL_DIRECTIONS,
     CONF_VOICE,
     DEFAULT_CACHE_SIZE,
@@ -49,19 +47,23 @@ from .const import (
     DEFAULT_RESPONSE_FORMAT,
     DEFAULT_TTS_SPEED,
     FEATURE_TEXT_TO_SPEECH,
-    TTS_SAMPLE_RATES,
+    ORPHEUS_ARABIC_MODEL,
+    TTS_VOICES_BY_MODEL,
     UNIQUE_ID,
+    tts_sample_rates,
 )
-from .entity import service_device_info
-from .errors import translated_error
+from .entity import service_device_info, service_entity_unique_id
+from .errors import GroqApiError, translated_error
 from .repairs import (
     async_create_ffmpeg_missing_issue,
     async_delete_ffmpeg_missing_issue,
 )
 from .runtime import async_get_runtime
+from .subentries import legacy_tts_unique_id
 from .types import GroqConfigEntry
 from .vocal_directions import (
     normalize_vocal_directions,
+    supports_vocal_directions,
     vocal_directions_validation_error,
 )
 
@@ -84,12 +86,25 @@ _SENTENCE_BOUNDARY = re.compile(r"(?<=[.!?])\s+")
 _WHITESPACE = re.compile(r"\s+")
 _WORD = re.compile(r"\S+")
 _WAV_FORMAT_PCM = 1
+_WAV_FORMAT_MULAW = 7
 _WAV_BITS_PER_SAMPLE = 16
+_ENCODED_AUDIO_SIGNATURES = {b"fLaC": "flac", b"OggS": "ogg", b"ID3": "mp3"}
 
 
-def _audio_needs_compatibility_transcode(audio: bytes) -> bool:
-    """Return whether audio bytes should be rewritten for WAV playback."""
-    if not audio.startswith(b"RIFF") or audio[8:12] != b"WAVE":
+def _audio_needs_compatibility_transcode(
+    audio: bytes,
+    output_format: str = ORPHEUS_RESPONSE_FORMAT,
+    sample_rate: int | None = None,
+) -> bool:
+    """Convert recognizable format mismatches and incompatible WAV profiles."""
+    is_wav = audio.startswith(b"RIFF") and audio[8:12] == b"WAVE"
+    if output_format != ORPHEUS_RESPONSE_FORMAT:
+        # Raw mu-law can resemble an MPEG frame sync. Leave unmarked audio alone.
+        for signature, detected_format in _ENCODED_AUDIO_SIGNATURES.items():
+            if audio.startswith(signature):
+                return detected_format != output_format
+        return is_wav
+    if not is_wav:
         return True
 
     offset = 12
@@ -104,10 +119,14 @@ def _audio_needs_compatibility_transcode(audio: bytes) -> bool:
         if chunk_id == b"fmt ":
             if chunk_size < 16:
                 return True
-            audio_format, _channels, _sample_rate, _byte_rate, _block_align, bits = (
+            audio_format, _channels, rate, _byte_rate, _block_align, bits = (
                 struct.unpack_from("<HHIIHH", audio, chunk_start)
             )
-            if audio_format != _WAV_FORMAT_PCM or bits != _WAV_BITS_PER_SAMPLE:
+            if (
+                audio_format != _WAV_FORMAT_PCM
+                or bits != _WAV_BITS_PER_SAMPLE
+                or (sample_rate is not None and rate != sample_rate)
+            ):
                 return True
             has_compatible_format = True
         elif chunk_id == b"data" and has_compatible_format:
@@ -254,8 +273,8 @@ def _normalize_response_format(value: Any) -> str:
     return output_format
 
 
-def _normalize_sample_rate(value: Any) -> int | None:
-    """Return a Groq-supported TTS sample rate."""
+def _normalize_sample_rate(value: Any, output_format: str = "wav") -> int | None:
+    """Validate the rate for both direct speech and local playback conversion."""
     if value in (None, ""):
         return None
     try:
@@ -265,8 +284,10 @@ def _normalize_sample_rate(value: Any) -> int | None:
         sample_rate = int(number)
     except (TypeError, ValueError) as err:
         raise ValueError("TTS sample rate must be an integer") from err
-    if sample_rate not in TTS_SAMPLE_RATES:
-        raise ValueError(f"Unsupported TTS sample rate: {sample_rate}")
+    if sample_rate not in tts_sample_rates(output_format):
+        raise ValueError(
+            f"Unsupported TTS sample rate for {output_format}: {sample_rate}"
+        )
     return sample_rate
 
 
@@ -281,6 +302,25 @@ def _normalize_speed(value: Any) -> float | None:
     if not math.isfinite(speed) or speed < 0.5 or speed > 5:
         raise ValueError("TTS speed must be between 0.5 and 5")
     return speed
+
+
+def _mulaw_wav(audio: bytes, rate: int) -> bytes:
+    """Preserve mono mu-law samples and their rate when HA converts playback."""
+    # Raw mu-law has no sample rate. Non-PCM WAV needs a WAVEFORMATEX
+    # descriptor and a fact chunk with the number of samples.
+    size = len(audio)
+    padding = b"\0" if size % 2 else b""
+    header = (
+        b"RIFF"
+        + struct.pack("<I", 50 + size + len(padding))
+        + b"WAVEfmt "
+        + struct.pack("<IHHIIHHH", 18, _WAV_FORMAT_MULAW, 1, rate, rate, 1, 8, 0)
+        + b"fact"
+        + struct.pack("<II", 4, size)
+        + b"data"
+        + struct.pack("<I", size)
+    )
+    return b"".join((header, audio, padding))
 
 
 def _ffmpeg_output_args(output_format: str, sample_rate: int | None) -> list[str]:
@@ -299,45 +339,31 @@ def _ffmpeg_output_args(output_format: str, sample_rate: int | None) -> list[str
     return args
 
 
-def _tts_service_data(config_entry: GroqConfigEntry) -> list[dict[str, Any] | None]:
-    """Return TTS service subentry data for an entry."""
-    subentries = getattr(config_entry, "subentries", None) or {}
-    services: list[dict[str, Any] | None] = []
-    for subentry in subentries.values():
-        data = dict(getattr(subentry, "data", {}))
-        if data.get(CONF_SERVICE_TYPE) == FEATURE_TEXT_TO_SPEECH:
-            subentry_id = getattr(subentry, "subentry_id", data.get(UNIQUE_ID))
-            data[CONF_SUBENTRY_ID] = subentry_id
-            data[UNIQUE_ID] = subentry_id
-            services.append(data)
-    if services:
-        return services
-    if all(config_entry.data.get(key) for key in (CONF_URL, CONF_MODEL, CONF_VOICE)):
-        return [None]
-    return []
-
-
 async def async_setup_entry(
     hass: HomeAssistant,
     config_entry: GroqConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     runtime = await async_get_runtime(hass, config_entry)
-    service_data_list = _tts_service_data(config_entry)
-    if service_data_list:
+    services = runtime.services_by_type.get(FEATURE_TEXT_TO_SPEECH, ())
+    if services or runtime.legacy_tts_id:
         await async_preload_clientsession_helper(hass)
-    entities = []
-    for service_data in service_data_list:
-        entity = GroqTTSEntity(hass, config_entry, runtime.client, service_data)
-        if service_data:
-            async_add_entities(
-                [entity],
-                config_subentry_id=service_data.get(CONF_SUBENTRY_ID),
-            )
-        else:
-            entities.append(entity)
-    if entities:
-        async_add_entities(entities)
+    for service in services:
+        async_add_entities(
+            [GroqTTSEntity(hass, config_entry, runtime.client, service)],
+            config_subentry_id=service.get(CONF_SUBENTRY_ID),
+        )
+    if runtime.legacy_tts_id:
+        async_add_entities(
+            [
+                GroqTTSEntity(
+                    hass,
+                    config_entry,
+                    runtime.client,
+                    legacy_id=runtime.legacy_tts_id,
+                )
+            ]
+        )
 
 
 class GroqTTSEntity(TextToSpeechEntity):
@@ -354,27 +380,25 @@ class GroqTTSEntity(TextToSpeechEntity):
         config: GroqConfigEntry,
         client: GroqApiClient,
         service_data: dict[str, Any] | None = None,
+        *,
+        legacy_id: str | None = None,
     ) -> None:
         self.hass = hass
         self._client = client
-        self._audio_spool_budget = (
-            client.audio_spool_budget
+        self._audio_resource_budget = (
+            client.audio_resource_budget
             if isinstance(client, GroqApiClient)
-            else AudioSpoolBudget()
+            else AudioResourceBudget()
         )
         self._config = config
         self._service_data = service_data or {}
-        # Prefer the config entry unique_id; fall back to stored value for backward compatibility
-        service_unique_id = self._service_data.get(UNIQUE_ID)
-        self._attr_unique_id = (
-            service_unique_id
-            or getattr(config, "unique_id", None)
-            or config.data.get(UNIQUE_ID)
+        # Flat TTS has a reserved registry ID, but no named service for repairs.
+        self._attr_unique_id = service_entity_unique_id(
+            self._service_data.get(UNIQUE_ID)
+            or legacy_id
+            or legacy_tts_unique_id(config),
+            "tts",
         )
-        if not self._attr_unique_id:
-            self._attr_unique_id = (
-                f"{config.data.get(CONF_URL)}_{config.data.get(CONF_MODEL)}"
-            )
         self._service_name = _entry_value(
             config,
             CONF_NAME,
@@ -386,6 +410,20 @@ class GroqTTSEntity(TextToSpeechEntity):
             {}
         )
 
+    def _update_ffmpeg_repair(self, *, missing: bool) -> None:
+        """Report ffmpeg outcomes only while this entity's configuration is current."""
+        if (
+            isinstance(self._client, GroqApiClient)
+            and not self._client.can_update_repairs
+        ):
+            return
+        update = (
+            async_create_ffmpeg_missing_issue
+            if missing
+            else async_delete_ffmpeg_missing_issue
+        )
+        update(self.hass, self._config, self._service_data)
+
     async def _async_run_ffmpeg(
         self,
         cmd: list[str],
@@ -393,7 +431,22 @@ class GroqTTSEntity(TextToSpeechEntity):
         *,
         create_repair: bool = True,
     ) -> bytes:
-        """Run ffmpeg without blocking Home Assistant's event loop."""
+        """Hold an account slot from subprocess launch through cleanup."""
+        async with self._audio_resource_budget.ffmpeg_slot():
+            if isinstance(self._client, GroqApiClient):
+                self._client.ensure_open()
+            return await self._async_execute_ffmpeg(
+                cmd, input_bytes, create_repair=create_repair
+            )
+
+    async def _async_execute_ffmpeg(
+        self,
+        cmd: list[str],
+        input_bytes: bytes | None = None,
+        *,
+        create_repair: bool = True,
+    ) -> bytes:
+        """Run one admitted FFmpeg process and drain it on cancellation."""
         try:
             process = await asyncio.create_subprocess_exec(
                 *cmd,
@@ -406,16 +459,12 @@ class GroqTTSEntity(TextToSpeechEntity):
                 "ffmpeg executable not found. Please install ffmpeg or adjust PATH."
             )
             if create_repair:
-                async_create_ffmpeg_missing_issue(
-                    self.hass, self._config, self._service_data
-                )
+                self._update_ffmpeg_repair(missing=True)
             raise translated_error("ffmpeg not found", "ffmpeg_not_found")
         except OSError as err:
             _LOGGER.error("Unable to start ffmpeg: %s", err)
             if create_repair:
-                async_create_ffmpeg_missing_issue(
-                    self.hass, self._config, self._service_data
-                )
+                self._update_ffmpeg_repair(missing=True)
             raise translated_error(
                 "ffmpeg could not start", "ffmpeg_start_failed"
             ) from err
@@ -429,9 +478,7 @@ class GroqTTSEntity(TextToSpeechEntity):
                     "ffmpeg timed out after %s seconds", FFMPEG_TIMEOUT_SECONDS
                 )
                 if create_repair:
-                    async_create_ffmpeg_missing_issue(
-                        self.hass, self._config, self._service_data
-                    )
+                    self._update_ffmpeg_repair(missing=True)
                 raise translated_error("ffmpeg timed out", "ffmpeg_timeout") from err
             if isinstance(err, OSError):
                 raise translated_error(
@@ -442,9 +489,7 @@ class GroqTTSEntity(TextToSpeechEntity):
             stderr_text = stderr.decode(errors="replace").strip()
             _LOGGER.error("ffmpeg error: %s", stderr_text or process.returncode)
             if create_repair:
-                async_create_ffmpeg_missing_issue(
-                    self.hass, self._config, self._service_data
-                )
+                self._update_ffmpeg_repair(missing=True)
             raise translated_error("ffmpeg failed", "ffmpeg_failed")
         return stdout
 
@@ -471,7 +516,7 @@ class GroqTTSEntity(TextToSpeechEntity):
             if not flight.task.cancelling():
                 await flight.async_wait()
                 return
-            await asyncio.shield(asyncio.gather(flight.task, return_exceptions=True))
+            await flight.async_wait_for_cleanup()
 
     async def _async_probe_ffmpeg(
         self, capability: tuple[str, bool, int | None]
@@ -527,8 +572,12 @@ class GroqTTSEntity(TextToSpeechEntity):
         return normalize_audio or enable_long_tts
 
     @property
+    def _model(self) -> Any:
+        return _entry_value(self._config, CONF_MODEL, service_data=self._service_data)
+
+    @property
     def default_language(self) -> str:
-        return "en"
+        return "ar" if self._model == ORPHEUS_ARABIC_MODEL else "en"
 
     @property
     def supported_options(self) -> list[str]:
@@ -544,6 +593,16 @@ class GroqTTSEntity(TextToSpeechEntity):
             CONF_VOCAL_DIRECTIONS,
         ]
 
+    def _configured_sample_rate(self, output_format: str) -> int | None:
+        """Use the playback default for previously accepted incompatible rates."""
+        value = _entry_value(
+            self._config, CONF_SAMPLE_RATE, service_data=self._service_data
+        )
+        try:
+            return _normalize_sample_rate(value, output_format)
+        except ValueError:
+            return None
+
     @property
     def default_options(self) -> dict[str, Any]:
         """Advertise default options for the TTS service."""
@@ -557,11 +616,6 @@ class GroqTTSEntity(TextToSpeechEntity):
             self._config,
             CONF_RESPONSE_FORMAT,
             DEFAULT_RESPONSE_FORMAT,
-            service_data=self._service_data,
-        )
-        sample_rate = _entry_value(
-            self._config,
-            CONF_SAMPLE_RATE,
             service_data=self._service_data,
         )
         speed = _entry_value(
@@ -580,37 +634,39 @@ class GroqTTSEntity(TextToSpeechEntity):
         except (TypeError, ValueError):
             response_format = DEFAULT_RESPONSE_FORMAT
         try:
-            sample_rate = _normalize_sample_rate(sample_rate)
-        except ValueError:
-            sample_rate = None
-        try:
             speed = _normalize_speed(speed)
         except ValueError:
             speed = DEFAULT_TTS_SPEED
         return {
             CONF_NORMALIZE_AUDIO: normalize_audio,
-            CONF_MODEL: _entry_value(
-                self._config, CONF_MODEL, service_data=self._service_data
-            ),
+            CONF_MODEL: self._model,
             CONF_VOICE: _entry_value(
                 self._config, CONF_VOICE, service_data=self._service_data
             ),
             CONF_RESPONSE_FORMAT: response_format,
-            CONF_SAMPLE_RATE: sample_rate,
+            CONF_SAMPLE_RATE: self._configured_sample_rate(response_format),
             CONF_SPEED: speed,
-            CONF_VOCAL_DIRECTIONS: normalize_vocal_directions(
-                _entry_value(
-                    self._config,
-                    CONF_VOCAL_DIRECTIONS,
-                    "",
-                    service_data=self._service_data,
+            CONF_VOCAL_DIRECTIONS: (
+                ""
+                if not supports_vocal_directions(self._model)
+                else normalize_vocal_directions(
+                    _entry_value(
+                        self._config,
+                        CONF_VOCAL_DIRECTIONS,
+                        "",
+                        service_data=self._service_data,
+                    )
                 )
             ),
         }
 
     @property
     def supported_languages(self) -> list[str]:
-        return ["ar", "en"]
+        return (
+            [self.default_language]
+            if self._model in TTS_VOICES_BY_MODEL
+            else ["ar", "en"]
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -629,6 +685,15 @@ class GroqTTSEntity(TextToSpeechEntity):
         options: dict[str, Any] | None = None,
     ) -> tuple[str, bytes] | tuple[None, None]:
         """Generate TTS audio asynchronously and optionally normalize it."""
+        with self._client.usage.measure("tts"):
+            return await self._async_run_tts(message, language, options)
+
+    async def _async_run_tts(
+        self,
+        message: str,
+        language: str,
+        options: dict[str, Any] | None = None,
+    ) -> tuple[str, bytes] | tuple[None, None]:
         overall_start = time.monotonic()
 
         options = options or {}
@@ -637,33 +702,32 @@ class GroqTTSEntity(TextToSpeechEntity):
             effective_input = str(options.get(CONF_INPUT, message))
             if not effective_input.strip():
                 raise ValueError("TTS input cannot be empty")
-            if CONF_VOCAL_DIRECTIONS in options:
-                vocal_directions = options[CONF_VOCAL_DIRECTIONS]
-                if vocal_directions_validation_error(vocal_directions):
-                    raise ValueError("TTS vocal directions must be a single word")
-            else:
-                vocal_directions = _entry_value(
-                    self._config,
-                    CONF_VOCAL_DIRECTIONS,
-                    "",
-                    service_data=self._service_data,
-                )
-            vocal_directions = normalize_vocal_directions(vocal_directions)
-            if vocal_directions:
-                direction_text = str(vocal_directions).strip()
-                if direction_text:
-                    direction_text = f"[{direction_text}]"
-            else:
-                direction_text = ""
-
-            effective_model = options.get(
-                CONF_MODEL,
-                _entry_value(self._config, CONF_MODEL, service_data=self._service_data),
-            )
+            effective_model = options.get(CONF_MODEL, self._model)
             effective_voice = options.get(
                 CONF_VOICE,
                 _entry_value(self._config, CONF_VOICE, service_data=self._service_data),
             )
+            voices = TTS_VOICES_BY_MODEL.get(effective_model)
+            if voices and effective_voice not in voices:
+                raise ValueError("TTS voice does not match the selected model")
+            direction_text = ""
+            if supports_vocal_directions(effective_model):
+                directions = options.get(
+                    CONF_VOCAL_DIRECTIONS,
+                    _entry_value(
+                        self._config,
+                        CONF_VOCAL_DIRECTIONS,
+                        "",
+                        service_data=self._service_data,
+                    ),
+                )
+                if (
+                    CONF_VOCAL_DIRECTIONS in options
+                    and vocal_directions_validation_error(directions)
+                ):
+                    raise ValueError("TTS vocal directions must be a single word")
+                if direction := normalize_vocal_directions(directions):
+                    direction_text = f"[{direction}]"
             output_format = _normalize_response_format(
                 options.get(
                     CONF_RESPONSE_FORMAT,
@@ -675,15 +739,15 @@ class GroqTTSEntity(TextToSpeechEntity):
                     ),
                 )
             )
+            # HA merges the service defaults before applying a format override.
+            # Direct callers must validate that same effective rate.
             sample_rate = _normalize_sample_rate(
-                options.get(
-                    CONF_SAMPLE_RATE,
-                    _entry_value(
-                        self._config,
-                        CONF_SAMPLE_RATE,
-                        service_data=self._service_data,
-                    ),
-                )
+                (
+                    options[CONF_SAMPLE_RATE]
+                    if CONF_SAMPLE_RATE in options
+                    else self.default_options[CONF_SAMPLE_RATE]
+                ),
+                output_format,
             )
             speed = _normalize_speed(
                 options.get(
@@ -744,6 +808,9 @@ class GroqTTSEntity(TextToSpeechEntity):
             api_response_format = (
                 ORPHEUS_RESPONSE_FORMAT if needs_ffmpeg else output_format
             )
+            if api_response_format == "mulaw" and sample_rate is None:
+                # Request a known rate for native headerless audio too.
+                sample_rate = FFMPEG_DEFAULT_SAMPLE_RATES["mulaw"]
             speech_requests = [
                 SpeechRequest(
                     text=input_chunk,
@@ -753,6 +820,7 @@ class GroqTTSEntity(TextToSpeechEntity):
                     sample_rate=sample_rate,
                     speed=speed,
                     service_id=self._service_data.get(UNIQUE_ID),
+                    config_subentry_id=self._service_data.get(CONF_SUBENTRY_ID),
                     protect_free_tier=protect_free_tier,
                     cache_max=cache_max,
                 )
@@ -790,7 +858,7 @@ class GroqTTSEntity(TextToSpeechEntity):
                 )
 
             async def convert_audio_chunk(input_bytes: bytes) -> bytes:
-                """Convert one Orpheus WAV chunk to the requested playback profile."""
+                """Convert one Orpheus response to the requested playback profile."""
                 cmd = [
                     "ffmpeg",
                     "-hide_banner",
@@ -834,13 +902,14 @@ class GroqTTSEntity(TextToSpeechEntity):
             async def postprocess(cmd: list[str], data: bytes | None = None) -> bytes:
                 try:
                     return await self._async_run_ffmpeg(cmd, data, create_repair=False)
+                except GroqApiError:
+                    # A full queue or retired client says nothing about FFmpeg.
+                    raise
                 except HomeAssistantError:
                     self._ffmpeg_capabilities.discard(
                         (output_format, normalize_audio, sample_rate)
                     )
-                    async_create_ffmpeg_missing_issue(
-                        self.hass, self._config, self._service_data
-                    )
+                    self._update_ffmpeg_repair(missing=True)
                     raise
 
             if chunk_count > 1:
@@ -849,7 +918,7 @@ class GroqTTSEntity(TextToSpeechEntity):
                     for index, request in enumerate(speech_requests, start=1)
                 )
                 async with async_audio_chunk_paths(
-                    self.hass, chunks, self._audio_spool_budget
+                    self.hass, chunks, self._audio_resource_budget
                 ) as paths:
                     log_synthesis_phase()
                     postprocess_start = time.monotonic()
@@ -858,13 +927,12 @@ class GroqTTSEntity(TextToSpeechEntity):
                 audio_content = await synthesize_chunk(1, speech_requests[0])
                 log_synthesis_phase()
                 postprocess_start = time.monotonic()
-                if (
-                    not needs_ffmpeg
-                    and output_format == ORPHEUS_RESPONSE_FORMAT
-                    and _audio_needs_compatibility_transcode(audio_content)
+                if not needs_ffmpeg and _audio_needs_compatibility_transcode(
+                    audio_content, output_format, sample_rate
                 ):
                     _LOGGER.debug(
-                        "Rewriting Groq WAV audio for media player compatibility"
+                        "Converting Groq audio to the requested %s playback profile",
+                        output_format,
                     )
                     needs_ffmpeg = True
                     await self._async_check_ffmpeg(
@@ -873,9 +941,7 @@ class GroqTTSEntity(TextToSpeechEntity):
                 if needs_ffmpeg:
                     audio_content = await convert_audio_chunk(audio_content)
             if needs_ffmpeg or not self._configured_audio_needs_ffmpeg():
-                async_delete_ffmpeg_missing_issue(
-                    self.hass, self._config, self._service_data
-                )
+                self._update_ffmpeg_repair(missing=False)
 
             postprocess_duration = (time.monotonic() - postprocess_start) * 1000
             overall_duration = (time.monotonic() - overall_start) * 1000
@@ -887,6 +953,11 @@ class GroqTTSEntity(TextToSpeechEntity):
                 postprocess_duration,
                 overall_duration,
             )
+            if output_format == "mulaw":
+                rate = sample_rate or FFMPEG_DEFAULT_SAMPLE_RATES["mulaw"]
+                return "wav", await self.hass.async_add_executor_job(
+                    _mulaw_wav, audio_content, rate
+                )
             return output_format, audio_content
 
         except CancelledError:

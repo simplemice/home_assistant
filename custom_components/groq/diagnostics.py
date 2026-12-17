@@ -5,6 +5,7 @@ Provides config entry and device diagnostics with sensitive data redacted.
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from typing import Any
 
 from homeassistant.components.diagnostics import async_redact_data
@@ -49,6 +50,7 @@ from .const import (
     enabled_features_from_entry,
     entry_value,
 )
+from .runtime import SETUP_STATS, GroqRuntimeData
 from .types import GroqConfigEntry
 
 TO_REDACT = {
@@ -146,6 +148,12 @@ async def async_get_config_entry_diagnostics(
         "total_services": sum(service_counts.values()),
         "services": services,
     }
+    if stats := hass.data.get(SETUP_STATS, {}).get(entry.entry_id):
+        summary["setup"] = asdict(stats)
+    runtime: GroqRuntimeData | None = getattr(entry, "runtime_data", None)
+    if runtime is not None:
+        summary["operation_timings"] = runtime.client.usage.timings
+        summary["rate_limits"] = runtime.rate_limiter.diagnostics()
     if not services:
         summary["legacy_defaults"] = _default_summary(entry)
 

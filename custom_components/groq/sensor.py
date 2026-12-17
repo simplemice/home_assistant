@@ -23,7 +23,7 @@ from .const import (
     FEATURE_IMAGE_RECOGNITION,
     UNIQUE_ID,
 )
-from .entity import service_device_info
+from .entity import service_device_info, service_entity_unique_id
 from .runtime import async_get_runtime
 from .types import GroqConfigEntry
 from .usage import GroqUsage
@@ -65,6 +65,7 @@ SENSORS = (
         state_class=SensorStateClass.MEASUREMENT,
     ),
 )
+SENSOR_KEYS = frozenset(sensor.key for sensor in SENSORS)
 
 
 async def async_setup_entry(
@@ -103,7 +104,9 @@ class GroqUsageSensor(SensorEntity):
         self._service = service
         self._service_id = str(service[UNIQUE_ID])
         self._usage = usage
-        self._attr_unique_id = f"{self._service_id}_{description.key}"
+        self._attr_unique_id = service_entity_unique_id(
+            self._service_id, "sensor", sensor_key=description.key
+        )
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -125,11 +128,10 @@ class GroqUsageSensor(SensorEntity):
     @callback
     def async_entity_id_changed(self, old_entity_id: str) -> None:
         """Keep the service-scoped subscription across an in-place rename."""
+        # Core requires this override to opt into in-place renames.
         # The listener reads self.entity_id when writing state and the usage
         # values are keyed by stable service ID. Neither needs resubscribing.
-        # Core 2026.10 still removes/re-adds entities and has no parent hook.
-        if parent_hook := getattr(super(), "async_entity_id_changed", None):
-            parent_hook(old_entity_id)
+        super().async_entity_id_changed(old_entity_id)
 
     @callback
     def _usage_updated(self) -> None:

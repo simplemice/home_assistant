@@ -65,7 +65,9 @@
           "sensor_containers": "Cảm biến container",
           "sensor_environment": "Cảm biến biến số môi trường",
           "sensor_filter": "Công tắc bộ lọc",
+          "sensor_interface_lists": "Công tắc thành viên danh sách giao diện",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Công tắc tường lửa IPv6",
           "sensor_kidcontrol": "Kiểm soát trẻ em",
           "sensor_lte": "Cảm biến modem LTE / 5G",
           "sensor_mangle": "Công tắc Mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "Cảm biến và công tắc cho mỗi container để theo dõi và khởi động/dừng các container kiểu Docker.",
           "sensor_environment": "Cảm biến cho các biến môi trường RouterOS.",
           "sensor_filter": "Công tắc cho mỗi quy tắc Filter để bật/tắt quy tắc tường lửa từ HA. Cảnh báo: tạo một thực thể cho mỗi quy tắc lọc.",
+          "sensor_interface_lists": "Công tắc cho mỗi thành viên của danh sách giao diện để bật/tắt thành viên từ HA. Cảnh báo: tạo một thực thể cho mỗi thành viên của danh sách giao diện.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Công tắc cho mỗi quy tắc tường lửa IPv6 (filter, raw, NAT và mangle) để bật/tắt quy tắc từ HA. Cảnh báo: tạo một thực thể cho mỗi quy tắc tường lửa IPv6.",
           "sensor_kidcontrol": "Công tắc cho hồ sơ thiết bị Kid Control (tạm dừng/tiếp tục truy cập internet).",
           "sensor_lte": "Cảm biến cho mỗi modem LTE hoặc 5G: nhà mạng, công nghệ truy cập, mức tín hiệu (RSSI, RSRP, RSRQ, SINR, CQI) và băng tần. Thêm một truy vấn cho mỗi modem ở mỗi chu kỳ; bộ định tuyến không có modem sẽ không bị truy vấn.",
           "sensor_mangle": "Công tắc cho mỗi quy tắc Mangle để bật/tắt quy tắc đánh dấu gói tin từ HA. Cảnh báo: tạo một thực thể cho mỗi quy tắc Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Cảm biến container",
           "sensor_environment": "Cảm biến biến số môi trường",
           "sensor_filter": "Công tắc bộ lọc",
+          "sensor_interface_lists": "Công tắc thành viên danh sách giao diện",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Công tắc tường lửa IPv6",
           "sensor_kidcontrol": "Kiểm soát trẻ em",
           "sensor_lte": "Cảm biến modem LTE / 5G",
           "sensor_mangle": "Công tắc Mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "Cảm biến và công tắc cho mỗi container để theo dõi và khởi động/dừng các container kiểu Docker.",
           "sensor_environment": "Cảm biến cho các biến môi trường RouterOS.",
           "sensor_filter": "Công tắc cho mỗi quy tắc Filter để bật/tắt quy tắc tường lửa từ HA. Cảnh báo: tạo một thực thể cho mỗi quy tắc lọc.",
+          "sensor_interface_lists": "Công tắc cho mỗi thành viên của danh sách giao diện để bật/tắt thành viên từ HA. Cảnh báo: tạo một thực thể cho mỗi thành viên của danh sách giao diện.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Công tắc cho mỗi quy tắc tường lửa IPv6 (filter, raw, NAT và mangle) để bật/tắt quy tắc từ HA. Cảnh báo: tạo một thực thể cho mỗi quy tắc tường lửa IPv6.",
           "sensor_kidcontrol": "Công tắc cho hồ sơ thiết bị Kid Control (tạm dừng/tiếp tục truy cập internet).",
           "sensor_lte": "Cảm biến cho mỗi modem LTE hoặc 5G: nhà mạng, công nghệ truy cập, mức tín hiệu (RSSI, RSRP, RSRQ, SINR, CQI) và băng tần. Thêm một truy vấn cho mỗi modem ở mỗi chu kỳ; bộ định tuyến không có modem sẽ không bị truy vấn.",
           "sensor_mangle": "Công tắc cho mỗi quy tắc Mangle để bật/tắt quy tắc đánh dấu gói tin từ HA. Cảnh báo: tạo một thực thể cho mỗi quy tắc Mangle.",
@@ -249,6 +257,10 @@
       "title": "Quyền API không đủ cho {host}",
       "description": "Người dùng RouterOS **{username}** trên bộ định tuyến **{host}** thiếu các quyền sau: **{missing}**.\n\nMột số tính năng tích hợp sẽ không hoạt động (công tắc, nút khởi động lại, thiết lập tự động Kid Control). Để khắc phục, hãy thêm các chính sách còn thiếu vào nhóm người dùng trên bộ định tuyến:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Các quy tắc trên {host} không thể phân biệt được",
+      "description": "Bộ định tuyến **{host}** có trong **{menus}** các quy tắc giống hệt nhau hoặc có cùng một ghi chú. Home Assistant chỉ có thể phân biệt công tắc của chúng bằng một con số, theo thứ tự các quy tắc được nhìn thấy lần đầu.\n\nCon số vẫn gắn với quy tắc của nó, kể cả khi Home Assistant khởi động lại. Một công tắc chỉ có thể điều khiển một quy tắc khác khi các quy tắc được tạo lại trên bộ định tuyến, ví dụ sau khi đặt lại cấu hình hoặc khôi phục bản sao lưu, hoặc khi các con số đã lưu bị mất.\n\nHãy đặt cho mỗi quy tắc này một ghi chú riêng trên bộ định tuyến. Khi đó các công tắc sẽ gắn với đúng quy tắc của mình và thông báo này sẽ biến mất."
+    },
     "encoding_entity_ids": {
       "title": "ID thực thể vẫn chứa văn bản không đọc được ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} đã từ chối thay đổi {target}. Lý do của bộ định tuyến có trong nhật ký."

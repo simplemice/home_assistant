@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Encje monitorowane pod kątem dostępności. Są w pełni monitorowane i uwzględniane we wszystkich KPI i alertach.",
-          "non_essential_entities": "Encje, które nie wpływają na kondycję grupy. Widoczne na karcie i wliczane do sum, ale wykluczone ze wszystkich KPI (dostępność %, liczba offline, MTBF, MTTR) i nigdy nie wyzwalają alertów. Używaj dla urządzeń, gdzie przestoje są akceptowalne — telewizor, drukarka, urządzenie sezonowe."
+          "non_essential_entities": "Encje, które nie wpływają na kondycję grupy. Widoczne na karcie i wliczane do sum, ale pominięte w dostępności %, liczbie offline, MTBF, MTTR i głównych czujnikach problemów (które mają osobne wersje dla encji nieistotnych). Zdarzenia dla nich nadal są wyzwalane w tej grupie; grupy zbiorcze przekazują tylko encje istotne. Używaj dla urządzeń, gdzie przestoje są akceptowalne — telewizor, drukarka, urządzenie sezonowe."
         }
       },
       "combined": {
@@ -26,6 +26,19 @@
         "description": "Wybierz sposób klasyfikacji każdej grupy: Nie uwzględniona, Uwzględniona z własnymi ustawieniami grupy, lub nadpisana jako Istotna lub Nieistotna.",
         "data": {
           "combined_name": "Nazwa grupy zbiorczej"
+        }
+      },
+      "label_group": {
+        "title": "Utwórz grupę według etykiety",
+        "description": "Monitoruj każdą encję z określoną etykietą. Skład grupy aktualizuje się automatycznie, gdy dodajesz lub usuwasz etykietę na encjach i urządzeniach.",
+        "data": {
+          "group_name": "Nazwa grupy",
+          "labels": "Etykiety do monitorowania",
+          "non_essential_label": "Etykiety nieistotnych"
+        },
+        "data_description": {
+          "labels": "Każda encja z jedną z tych etykiet — bezpośrednio lub poprzez jej urządzenie — jest monitorowana. Grupa jest automatycznie ustalana na nowo, gdy dodajesz lub usuwasz etykiety na encjach i urządzeniach.",
+          "non_essential_label": "Encje, które mają dowolną z tych etykiet, są monitorowane jako nieistotne: wyświetlane i wliczane do sum, ale pominięte w dostępności %, liczbie offline, MTBF, MTTR i głównych czujnikach problemów (które mają osobne wersje dla encji nieistotnych). Zdarzenia dla nich nadal są wyzwalane w tej grupie; grupy zbiorcze przekazują tylko encje istotne. Są dodawane jako elementy grupy nawet bez etykiety głównej. Pozostaw puste, aby traktować każdy element jako istotny."
         }
       },
       "monitoring": {
@@ -76,6 +89,7 @@
     "error": {
       "empty_group_name": "Nazwa grupy nie może być pusta.",
       "no_entities": "Musisz wybrać co najmniej jedną encję.",
+      "no_labels": "Musisz wybrać co najmniej jedną etykietę.",
       "not_enough_groups_selected": "Wybierz co najmniej dwie grupy do połączenia.",
       "duplicate_entities": "Ta sama encja nie może pojawić się na obu listach. Usuń duplikaty przed zapisaniem.",
       "collapse_requires_device_names": "Scalanie encji według urządzenia wymaga włączenia opcji „Pokaż nazwy urządzeń“.",
@@ -94,6 +108,8 @@
         "data": {
           "entities": "Encje do monitorowania",
           "non_essential_entities": "Nieistotne encje",
+          "labels": "Etykiety do monitorowania",
+          "non_essential_label": "Etykiety nieistotnych",
           "bad_states": "Stany uznawane za offline",
           "cooldown": "Czas oczekiwania (sekundy)",
           "staleness_threshold": "Próg nieaktywności (minuty, 0 = wyłączony)",
@@ -106,7 +122,9 @@
           "signal_enabled": "Włącz monitorowanie siły sygnału"
         },
         "data_description": {
-          "non_essential_entities": "Encje wyświetlane i liczone na karcie, ale wykluczone ze wszystkich KPI (liczba offline, dostępność %, MTBF, MTTR) i alertów. Przydatne dla urządzeń, które mają być offline (TV w trybie standby, drukarka wyłączona między zadaniami).",
+          "non_essential_entities": "Encje, które nie wpływają na kondycję grupy. Widoczne na karcie i wliczane do sum, ale pominięte w dostępności %, liczbie offline, MTBF, MTTR i głównych czujnikach problemów (które mają osobne wersje dla encji nieistotnych). Zdarzenia dla nich nadal są wyzwalane w tej grupie; grupy zbiorcze przekazują tylko encje istotne. Używaj dla urządzeń, gdzie przestoje są akceptowalne — telewizor, drukarka, urządzenie sezonowe.",
+          "labels": "Każda encja z jedną z tych etykiet — bezpośrednio lub poprzez jej urządzenie — jest monitorowana. Grupa jest automatycznie ustalana na nowo, gdy dodajesz lub usuwasz etykiety na encjach i urządzeniach.",
+          "non_essential_label": "Encje, które mają dowolną z tych etykiet, są monitorowane jako nieistotne: wyświetlane i wliczane do sum, ale pominięte w dostępności %, liczbie offline, MTBF, MTTR i głównych czujnikach problemów (które mają osobne wersje dla encji nieistotnych). Zdarzenia dla nich nadal są wyzwalane w tej grupie; grupy zbiorcze przekazują tylko encje istotne. Są dodawane jako elementy grupy nawet bez etykiety głównej. Pozostaw puste, aby traktować każdy element jako istotny.",
           "bad_states": "Stany encji wskazujące, że encja jest offline (np. unavailable, unknown).",
           "cooldown": "Jak długo (w sekundach) encja musi pozostawać w złym stanie, zanim zostanie oznaczona jako offline. Zapobiega fałszywym alarmom przy krótkich rozłączeniach.",
           "staleness_threshold": "Jeśli encja nie zmieniła stanu przez tę liczbę minut, jest oznaczana jako zdegradowana. Ustaw 0, aby wyłączyć.",
@@ -145,7 +163,9 @@
       "collapse_requires_device_names": "Scalanie encji według urządzenia wymaga włączenia opcji „Pokaż nazwy urządzeń“.",
       "already_configured": "Grupa o tej nazwie już istnieje.",
       "empty_group_name": "Nazwa grupy nie może być pusta.",
-      "not_enough_groups_selected": "Wybierz co najmniej dwie grupy do połączenia."
+      "not_enough_groups_selected": "Wybierz co najmniej dwie grupy do połączenia.",
+      "no_labels": "Musisz wybrać co najmniej jedną etykietę.",
+      "no_entities": "Musisz wybrać co najmniej jedną encję."
     },
     "abort": {
       "not_enough_groups": "Ta grupa zbiorcza nie ma już wystarczającej liczby załadowanych grup źródłowych. Najpierw dodaj więcej grup."
@@ -284,7 +304,8 @@
     "entry_type": {
       "options": {
         "group": "Monitoruj encje",
-        "combined_group": "Połącz grupy"
+        "combined_group": "Połącz grupy",
+        "label_group": "Monitoruj według etykiety"
       }
     },
     "combined_group_override": {

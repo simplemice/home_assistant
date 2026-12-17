@@ -65,7 +65,9 @@
           "sensor_containers": "Sensores de contenedores",
           "sensor_environment": "Sensores de variable de entorno",
           "sensor_filter": "Interruptores de filtro",
+          "sensor_interface_lists": "Interruptores de miembros de listas de interfaces",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Interruptores del cortafuegos IPv6",
           "sensor_kidcontrol": "Control parental",
           "sensor_lte": "Sensores de módem LTE / 5G",
           "sensor_mangle": "Interruptores de mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "Sensor e interruptor por contenedor para monitorizar y arrancar/detener contenedores tipo Docker.",
           "sensor_environment": "Sensores para las variables de entorno de RouterOS.",
           "sensor_filter": "Interruptor por regla de filtro para activar/desactivar reglas de filtro del cortafuegos desde HA. Advertencia: crea una entidad por cada regla de filtro.",
+          "sensor_interface_lists": "Interruptor por miembro de una lista de interfaces para activar/desactivar el miembro desde HA. Advertencia: crea una entidad por cada miembro de una lista de interfaces.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Interruptor por regla del cortafuegos IPv6 (filter, raw, NAT y mangle) para activar/desactivar la regla desde HA. Advertencia: crea una entidad por cada regla del cortafuegos IPv6.",
           "sensor_kidcontrol": "Interruptores para los perfiles de dispositivos de Kid Control (pausar/reanudar el acceso a Internet).",
           "sensor_lte": "Sensores por cada módem LTE o 5G: operador, tecnología de acceso, niveles de señal (RSSI, RSRP, RSRQ, SINR, CQI) y bandas. Una consulta adicional por módem en cada ciclo; no se consulta nada en un router sin módem.",
           "sensor_mangle": "Interruptor por regla Mangle para activar/desactivar reglas de marcado de paquetes desde HA. Advertencia: crea una entidad por cada regla Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Sensores de contenedores",
           "sensor_environment": "Sensores de variable de entorno",
           "sensor_filter": "Interruptores de filtro",
+          "sensor_interface_lists": "Interruptores de miembros de listas de interfaces",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Interruptores del cortafuegos IPv6",
           "sensor_kidcontrol": "Control parental",
           "sensor_lte": "Sensores de módem LTE / 5G",
           "sensor_mangle": "Interruptores de mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "Sensor e interruptor por contenedor para monitorizar y arrancar/detener contenedores tipo Docker.",
           "sensor_environment": "Sensores para las variables de entorno de RouterOS.",
           "sensor_filter": "Interruptor por regla de filtro para activar/desactivar reglas de filtro del cortafuegos desde HA. Advertencia: crea una entidad por cada regla de filtro.",
+          "sensor_interface_lists": "Interruptor por miembro de una lista de interfaces para activar/desactivar el miembro desde HA. Advertencia: crea una entidad por cada miembro de una lista de interfaces.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Interruptor por regla del cortafuegos IPv6 (filter, raw, NAT y mangle) para activar/desactivar la regla desde HA. Advertencia: crea una entidad por cada regla del cortafuegos IPv6.",
           "sensor_kidcontrol": "Interruptores para los perfiles de dispositivos de Kid Control (pausar/reanudar el acceso a Internet).",
           "sensor_lte": "Sensores por cada módem LTE o 5G: operador, tecnología de acceso, niveles de señal (RSSI, RSRP, RSRQ, SINR, CQI) y bandas. Una consulta adicional por módem en cada ciclo; no se consulta nada en un router sin módem.",
           "sensor_mangle": "Interruptor por regla Mangle para activar/desactivar reglas de marcado de paquetes desde HA. Advertencia: crea una entidad por cada regla Mangle.",
@@ -249,6 +257,10 @@
       "title": "Permisos de API insuficientes para {host}",
       "description": "El usuario `{username}` se está conectando al router MikroTik en {host} pero no tiene los permisos de API necesarios. Permisos faltantes: **{missing}**\n\nPara corregir los permisos, ejecuta el siguiente comando en el terminal de RouterOS:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Reglas en {host} que no se pueden distinguir",
+      "description": "El router **{host}** tiene en **{menus}** reglas que son idénticas o que comparten el mismo comentario. Home Assistant solo puede distinguir sus interruptores con un número, que sigue el orden en que vio las reglas por primera vez.\n\nEl número se queda con su regla, también cuando Home Assistant se reinicia. Un interruptor solo puede acabar controlando otra regla si las reglas se vuelven a crear en el router, por ejemplo tras restablecer la configuración o restaurar una copia de seguridad, o si se pierden los números guardados.\n\nPon a cada una de estas reglas un comentario propio en el router. Así los interruptores se quedan con sus reglas y este mensaje desaparece."
+    },
     "encoding_entity_ids": {
       "title": "Los ID de entidad aún contienen texto ilegible ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} rechazó el cambio en {target}. El motivo del router está en el registro."

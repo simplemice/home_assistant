@@ -4,6 +4,10 @@ from typing import Literal
 
 DOMAIN = "entity_availability"
 
+# hass.data[DOMAIN] key prefix for a combined entry's shared device-map cache
+# (one per combined entry; see combined_sensor._build_device_map).
+DM_CACHE_PREFIX = "_dmcache_"
+
 SignalQuality = Literal["good", "ok", "poor"]
 
 # Config flow
@@ -22,11 +26,14 @@ CONF_AVAILABILITY_WINDOWS = "availability_windows"
 CONF_USE_DEVICE_NAMES = "use_device_names"
 CONF_COLLAPSE_DEVICES = "collapse_devices"
 CONF_NON_ESSENTIAL_ENTITIES = "non_essential_entities"
+CONF_LABELS = "labels"
+CONF_NON_ESSENTIAL_LABEL = "non_essential_label"
 
 # Entry types
 CONF_ENTRY_TYPE = "entry_type"
 ENTRY_TYPE_GROUP = "group"
 ENTRY_TYPE_COMBINED = "combined_group"
+ENTRY_TYPE_LABEL = "label_group"
 CONF_COMBINED_GROUPS = "combined_groups"
 CONF_COMBINED_GROUPS_OVERRIDES = "combined_groups_overrides"
 
@@ -191,3 +198,6 @@ EVENT_SIGNAL_OK = "entity_availability_signal_ok"
 # Sentinel area name for entities with no HA area assigned.
 # Parentheses signal "not a real area" and avoid colliding with user-created area names.
 NO_AREA_SENTINEL = "(No Area)"
+
+# Dispatcher signal: a member group coordinator was set up or unloaded.
+SIGNAL_MEMBER_CHANGED = f"{DOMAIN}_member_changed"

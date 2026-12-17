@@ -135,15 +135,15 @@ Compiled for your review:
 
 | Description | value |
 |------------|------|
-| Number of entities | 2589 |
-| Number of sensors | 1415 |
-| Current Version | 2026.11.2 |
+| Number of entities | 2615 |
+| Number of sensors | 1432 |
+| Current Version | 2026.12.2 |
 | Total Automations | 135 |
 | Total Scripts | 45 |
 | Total Lights | 36 |
-| Total Switches | 198 |
+| Total Switches | 213 |
 | Total Scenes | 6 |
-| Total Players | 26 |
+| Total Players | 24 |
 
 ---
 
@@ -187,27 +187,28 @@ Installed integrations, versions as reported:
 - [Browser mod](https://github.com/thomasloven/hass-browser_mod/blob/master/README.md) (v2.12.0)
 - [Claude Pulse](https://github.com/nikolmedo/ClaudePulse) (v1.2.0)
 - [Cloudflare Speed Test](https://github.com/DigitallyRefined/ha-cloudflare-speed-test) (v0.0.14)
-- [Entity Availability](https://github.com/italo-lombardi/Home-Assistant-EntityAvailability) (v0.7.5)
-- [Flightradar24](https://github.com/AlexandrErohin/home-assistant-flightradar24) (vv2.6.0)
+- [Entity Availability](https://github.com/italo-lombardi/Home-Assistant-EntityAvailability) (v0.8.3)
+- [Flightradar24](https://github.com/AlexandrErohin/home-assistant-flightradar24) (vv2.9.0)
 - [Fontawesome icons](https://github.com/thomasloven/hass-fontawesome) (v2.3.0)
-- [Frigate](https://github.com/blakeblackshear/frigate) (v5.15.7)
+- [Frigate](https://github.com/blakeblackshear/frigate) (v5.16.0)
 - [Generate readme](https://github.com/custom-components/readme) (v0.5.0)
-- [Groq](https://github.com/barneyonline/ha-groq) (v2.3.0)
-- [HA-MCP — Manage Home Assistant with AI](https://github.com/homeassistant-ai/ha-mcp) (v9.2.0)
+- [Groq](https://github.com/barneyonline/ha-groq) (v2.5.1)
+- [HA-MCP — Manage Home Assistant with AI](https://github.com/homeassistant-ai/ha-mcp) (v9.5.0)
 - [HyperHDR](https://github.com/Shaffer-Softworks/hyperhdr-ha#readme) (v0.10.5)
+- [LEX TH Parcel Tracking](https://lex.th/tracking) (v0.3.1)
 - [LLM Vision](https://llmvision.gitbook.io/getting-started/) (v1.7.1)
-- [MikroTik Extended](https://github.com/Csontikka/ha-mikrotik-extended) (v0.14.1)
+- [MikroTik Extended](https://github.com/Csontikka/ha-mikrotik-extended) (v0.17.1)
 - [Multiscrape](https://github.com/danieldotnl/ha-multiscrape) (v8.0.2)
 - [Music Assistant Jukebox](https://github.com/DJS91/HAMusicAssistantJukebox) (v0.1.0)
 - [NOAA Space Weather](https://github.com/tcarwash/home-assistant_noaa-space-weather) (v2.0.5)
 - [Passive BLE monitor](https://github.com/custom-components/ble_monitor) (v13.12.0)
 - [Pirate Weather](https://github.com/alexander0042/pirate-weather-ha) (v1.8.9)
-- [Powercalc](https://docs.powercalc.nl) (vv1.27.0)
+- [Powercalc](https://docs.powercalc.nl) (vv1.27.1)
 - [Proxmox VE](https://github.com/dougiteixeira/proxmoxve) (v4.0.2)
 - [Refoss RPC (Official Maintenance)](https://github.com/Refoss/refoss_rpc/blob/main/README.md) (v1.1.4-pre-release)
 - [Silero TTS Enhanced](https://github.com/indevor/silero-tts-enhanced-hacs) (v1.0.2)
 - [SmartIR](https://github.com/smartHomeHub/SmartIR) (v1.18.1)
-- [Spook](https://spook.boo) (v5.11.1)
+- [Spook](https://spook.boo) (v6.0.0)
 - [Sun2](https://github.com/pnbruckner/ha-sun2/blob/3.4.3/README.md) (v3.4.3)
 - [Thailand Weather Alerts (TMD)](https://github.com/simplemice/tmd_alerts) (v2.3.2)
 - [Thermal Comfort](https://github.com/dolezsa/thermal_comfort/blob/master/README.md) (v3.2.0)
@@ -229,7 +230,6 @@ Installed integrations, versions as reported:
 - [LEX TH Parcel Tracking](https://github.com/simplemice/lex_th_parcel_tracking)
 - [LLM Vision](https://github.com/valentinfrlch/ha-llmvision)
 - [MikroTik Extended](https://github.com/Csontikka/ha-mikrotik-extended)
-- [Mikrotik Router](https://github.com/tomaae/homeassistant-mikrotik_router)
 - [Powercalc](https://github.com/bramstroker/homeassistant-powercalc)
 - [Refoss RPC](https://github.com/Refoss/refoss_rpc)
 - [Remote Home-Assistant](https://github.com/custom-components/remote_homeassistant)

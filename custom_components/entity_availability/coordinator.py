@@ -14,7 +14,9 @@ from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
@@ -34,7 +36,10 @@ from .const import (
     CONF_COLLAPSE_DEVICES,
     CONF_COOLDOWN,
     CONF_ENTITIES,
+    CONF_ENTRY_TYPE,
+    CONF_LABELS,
     CONF_NON_ESSENTIAL_ENTITIES,
+    CONF_NON_ESSENTIAL_LABEL,
     CONF_RECOVERY_WINDOW,
     CONF_SIGNAL_ENABLED,
     CONF_SIGNAL_ENTITY_MAP,
@@ -51,6 +56,7 @@ from .const import (
     DEFAULT_STALENESS_THRESHOLD,
     DEFAULT_STALENESS_USE_LAST_UPDATED,
     DEFAULT_USE_DEVICE_NAMES,
+    ENTRY_TYPE_LABEL,
     EVENT_BATTERY_OK,
     EVENT_LOW_BATTERY,
     EVENT_OFFLINE,
@@ -71,7 +77,12 @@ from .const import (
     STORAGE_VERSION,
     SignalQuality,
 )
-from .helpers import collapse_representatives
+from .helpers import (
+    as_label_list,
+    build_signal_map,
+    collapse_representatives,
+    resolve_label_members,
+)
 from .models import DeviceState, EntityAvailabilityData
 from .storage import AvailabilityStorage
 
@@ -82,6 +93,9 @@ _LOGGER = logging.getLogger(__name__)
 # without adding perceptible latency. False-alarm filtering is handled separately
 # by the cooldown setting, so debounce only needs to batch burst events.
 _STATE_CHANGE_DEBOUNCE = 0.5  # seconds
+
+# Registry "update" change keys that can alter label-group membership.
+_MEMBERSHIP_CHANGE_KEYS = frozenset({"labels", "entity_id", "disabled_by", "device_id"})
 
 # Persist availability data at most once per this interval (wall-clock). The
 # coordinator ticks on every 30s poll AND on every debounced state-change
@@ -120,8 +134,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             config_entry=entry,
         )
         self.entry = entry
-        self._entities: list[str] = entry.data.get(CONF_ENTITIES, [])
-        self._non_essential: list[str] = entry.data.get(CONF_NON_ESSENTIAL_ENTITIES, [])
+        self._is_label_group = entry.data.get(CONF_ENTRY_TYPE) == ENTRY_TYPE_LABEL
+        self._label_ids: list[str] = as_label_list(entry.data.get(CONF_LABELS))
+        self._non_essential_label: list[str] = as_label_list(
+            entry.data.get(CONF_NON_ESSENTIAL_LABEL)
+        )
         self._bad_states: list[str] = entry.data.get(
             CONF_BAD_STATES, DEFAULT_BAD_STATES
         )
@@ -138,9 +155,22 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         self._signal_enabled: bool = entry.data.get(
             CONF_SIGNAL_ENABLED, DEFAULT_SIGNAL_ENABLED
         )
-        self._signal_map: dict[str, dict[str, str]] = entry.data.get(
-            CONF_SIGNAL_ENTITY_MAP, {}
-        )
+        # Membership source. Static groups read the explicit entity list from config.
+        # Label groups resolve it live from HA labels (and auto-build the signal map,
+        # since there is no per-entity wizard for an unknown/changing member set).
+        if self._is_label_group:
+            self._entities: list[str] = []
+            self._non_essential: list[str] = []
+            self._signal_map: dict[str, dict[str, str]] = {}
+            self._resolve_label_membership()
+        else:
+            self._entities = entry.data.get(CONF_ENTITIES, [])
+            self._non_essential = entry.data.get(CONF_NON_ESSENTIAL_ENTITIES, [])
+            self._signal_map = entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
+        # Registry listeners for live label re-resolution (label groups only).
+        self._unsub_registry: list[CALLBACK_TYPE] = []
+        self._unsub_stop: CALLBACK_TYPE | None = None
+        self._label_refresh_timer: CALLBACK_TYPE | None = None
         self._availability_storage = AvailabilityStorage()
         store_kwargs = (
             {"serialize_in_event_loop": False} if _STORE_HAS_SERIALIZE_FLAG else {}
@@ -205,6 +235,21 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         return self._entities
 
     @property
+    def non_essential_entities(self) -> list[str]:
+        """Return the current non-essential entity IDs (live for label groups)."""
+        return self._non_essential
+
+    @property
+    def signal_map(self) -> dict[str, dict[str, str]]:
+        """Return the EFFECTIVE signal entity map in use (live for label groups).
+
+        For a label group this is the auto-detected map with manual overrides
+        overlaid — which differs from the config-time entry.data snapshot — so
+        diagnostics report the real bindings monitoring is using.
+        """
+        return self._signal_map
+
+    @property
     def device_states(self) -> dict[str, DeviceState]:
         """Return current device states."""
         return self._device_states
@@ -234,8 +279,35 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         _LOGGER.debug("[%s] Suppressing %s until %s", self.group_name, entity_id, until)
         if entity_id not in self._device_states:
             self._device_states[entity_id] = DeviceState(entity_id=entity_id)
-        self._device_states[entity_id].is_suppressed = True
-        self._device_states[entity_id].suppress_until = until
+        device = self._device_states[entity_id]
+        # Stamp suppression onset once, on the False→True edge only, so re-suppressing
+        # an already-suppressed entity (or extending `until`) doesn't reset the clock
+        # and lose the real start. Feeds observed-portion booking in reliability.
+        if not device.is_suppressed:
+            device.suppressed_at = datetime.now(timezone.utc)
+            # Availability edge: the slot the last tick recorded into stops filling
+            # here, and its unfilled rest would read as OFFLINE (fixed 300 s
+            # total). Fill it with the state observed at the edge (online/cooldown
+            # → online; offline → leave), so suppressed time is neither up nor down.
+            last = self._last_update
+            storage = self._availability_storage
+            tail = storage.buckets.get(entity_id)
+            if (
+                last is not None
+                and not device.is_offline
+                and tail
+                # Only top up the slot the last tick wrote (the tail): never
+                # append an out-of-order bucket after a stall.
+                and tail[-1].interval_start == storage._get_interval_start(last)
+            ):
+                slot_end = storage._get_interval_start(last) + timedelta(
+                    seconds=BUCKET_INTERVAL
+                )
+                storage.record_online(
+                    entity_id, (slot_end - last).total_seconds(), last
+                )
+        device.is_suppressed = True
+        device.suppress_until = until
         self._suppressed[entity_id] = until
         self._dirty = True
         self._invalidate_collapse()
@@ -243,12 +315,85 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
     def unsuppress_entity(self, entity_id: str) -> None:
         """Resume monitoring for an entity."""
         _LOGGER.debug("[%s] Unsuppressing %s", self.group_name, entity_id)
-        if entity_id in self._device_states:
-            self._device_states[entity_id].is_suppressed = False
-            self._device_states[entity_id].suppress_until = None
+        device = self._device_states.get(entity_id)
+        # Only a device that IS suppressed has a span to book: a leftover
+        # suppressed_at on an unsuppressed device must never be booked.
+        if device is not None and device.is_suppressed:
+            # If the device is STILL offline when suppression is lifted, book the
+            # observed pre-suppression portion of the ongoing outage NOW, before
+            # clearing suppressed_at — otherwise the eventual normal recovery would
+            # book the whole [offline_since, now] span, counting the suppressed
+            # (un-observed) interval as downtime (would disagree with availability%).
+            now = datetime.now(timezone.utc)
+            self._book_observed_pre_suppression(device, now)
+            device.total_suppressed_seconds += self._suppressed_span(device, now)
+            device.suppression_gap_from = device.suppressed_at
+            device.is_suppressed = False
+            device.suppress_until = None
+            device.suppressed_at = None
+        elif device is not None:
+            device.suppressed_at = None  # drop a leftover stamp, nothing to book
         self._suppressed.pop(entity_id, None)
         self._dirty = True
         self._invalidate_collapse()
+
+    def _book_observed_pre_suppression(
+        self, device: DeviceState, now: datetime
+    ) -> None:
+        """Book an offline device's observed pre-suppression downtime at the moment
+        suppression ends (expiry or unsuppress) while it is still offline.
+
+        Books `[eff_start, suppressed_at]` (observed, pre-suppression) into
+        total_offline_seconds and advances reliability_booked_until to `now`, so the
+        eventual normal recovery books only the post-suppression remainder and the
+        suppressed span is never counted. offline_since is NOT touched (card/display/
+        payload keep the true physical start); the count is unchanged (one event).
+
+        Not in an open outage but bad NOW: the outage opens after suppression
+        ends, with offline_since backdated to cooldown_start or the entity's
+        last_changed (possibly inside the suppressed span). Fence the booking at
+        `now` minus the bad time observed BEFORE suppression (a device already in
+        cooldown when suppressed), so recovery books exactly pre + post and never
+        the suppressed span. A healthy device gets no fence (a stale fence would
+        swallow a later outage after a backward clock jump); a fence left by an
+        outage that never opens is cleared when the device is next seen healthy.
+        """
+        if device.suppressed_at is None:
+            return
+        if not (device.is_offline and device.offline_since):
+            state = self.hass.states.get(device.entity_id)
+            if state is not None and state.state not in self._bad_states:
+                return
+            pre = 0.0
+            if device.cooldown_start and device.cooldown_start < device.suppressed_at:
+                start = device.cooldown_start
+                # Never re-book before monitoring began or what an earlier
+                # suppress cycle of this same bad spell already fenced.
+                for floor in (device.monitored_since, device.reliability_booked_until):
+                    if floor and floor > start:
+                        start = floor
+                pre = max(0.0, (device.suppressed_at - start).total_seconds())
+            device.reliability_booked_until = now - timedelta(seconds=pre)
+            return
+        eff_start = device.offline_since
+        if device.monitored_since and device.monitored_since > eff_start:
+            eff_start = device.monitored_since
+        # Multi-cycle: a prior suppress→unsuppress cycle of THIS outage already
+        # booked up to reliability_booked_until — start from there so a second
+        # cycle books only the newly-observed [booked_until, suppressed_at] and
+        # never re-walks the earlier observed or suppressed spans.
+        if (
+            device.reliability_booked_until
+            and device.reliability_booked_until > eff_start
+        ):
+            eff_start = device.reliability_booked_until
+        observed = (device.suppressed_at - eff_start).total_seconds()
+        if observed > 0:
+            device.total_offline_seconds += observed
+        # Mark progress to `now` even when observed<=0 so the post-suppression
+        # remainder (booked at recovery) starts here, never re-walking the
+        # suppressed span.
+        device.reliability_booked_until = now
 
     def _invalidate_collapse(self) -> None:
         """Drop the per-tick collapse memo and bump the generation.
@@ -260,6 +405,44 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         """
         self._collapse_map = None
         self._collapse_generation += 1
+
+    def _with_unsuppress_gap(
+        self, device: DeviceState, online_s: float, elapsed: float, now: datetime
+    ) -> float:
+        """Online seconds to record on the first tick after suppression ended.
+
+        The current slot's suppressed part got no bucket write and would read as
+        OFFLINE (fixed 300 s total); credit it with the state observed at the edge
+        (online/cooldown — callers are the online paths), mirroring the
+        suppress-edge fill. One-shot: consumes suppression_gap_from.
+        """
+        gap_from = device.suppression_gap_from
+        if gap_from is None:
+            return online_s
+        device.suppression_gap_from = None
+        slot = self._availability_storage._get_interval_start(now)
+        # Gap began in an EARLIER slot: credit this slot's whole lead-in + elapsed,
+        # like the first-bucket lead-in (each tick's elapsed lands in the slot
+        # holding its END, so a slot's own tail tick lands in the NEXT slot). Gap
+        # began mid-slot: pre-onset ticks already wrote this slot, so credit only
+        # [gap_from, now] (elapsed lies inside it).
+        if gap_from <= slot:
+            return max(online_s, elapsed + (now - slot).total_seconds())
+        return max(online_s, (now - gap_from).total_seconds())
+
+    @staticmethod
+    def _suppressed_span(device: DeviceState, now: datetime) -> float:
+        """Seconds of the CURRENT suppression inside the monitored window (0 if none).
+
+        Clamped to monitored_since (a reset mid-suppression restarts the count) and
+        floored at 0 (backward clock jump).
+        """
+        if device.suppressed_at is None:
+            return 0.0
+        start = device.suppressed_at
+        if device.monitored_since and device.monitored_since > start:
+            start = device.monitored_since
+        return max(0.0, (now - start).total_seconds())
 
     def reliability_stats(self, entity_id: str, now: datetime) -> dict[str, Any]:
         """Return MTBF/MTTR reliability stats for an entity.
@@ -283,11 +466,29 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             return {"mtbf_hours": None, "mttr_minutes": None, "offline_events": 0}
         # An open outage bumped the count at OPEN but has booked no seconds yet.
         completed = device.offline_event_count - (1 if device.is_offline else 0)
-        in_progress = (
-            (now - device.offline_since).total_seconds()
-            if device.is_offline and device.offline_since
-            else 0.0
-        )
+        # Clamp the outage start to the monitored window (F1: an outage can't count as
+        # downtime before we began watching) and floor at 0 (F4: a backward wall-clock
+        # jump must never make in_progress negative and inflate uptime). Uses a LOCAL
+        # effective start — never mutate device.offline_since (the bucket path and live
+        # display read the real, cooldown-backdated value).
+        in_progress = 0.0
+        if device.is_offline and device.offline_since:
+            eff_start = device.offline_since
+            if device.monitored_since and device.monitored_since > eff_start:
+                eff_start = device.monitored_since
+            # Already-booked part (mid-outage suppression) or fenced suppressed
+            # span: the open outage only accrues from the fence, as recovery will.
+            if (
+                device.reliability_booked_until
+                and device.reliability_booked_until > eff_start
+            ):
+                eff_start = device.reliability_booked_until
+            # Suppressed right now: the open outage's observed part stops at the
+            # suppression onset (the suppressed span is excluded below, not downtime).
+            end = now
+            if device.is_suppressed and device.suppressed_at:
+                end = min(now, device.suppressed_at)
+            in_progress = max(0.0, (end - eff_start).total_seconds())
         if completed <= 0:
             return {
                 "mtbf_hours": None,
@@ -297,19 +498,30 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         uptime = 0.0
         if device.monitored_since:
             # Uptime subtracts ALL downtime including the in-progress outage, so
-            # ongoing downtime is never miscounted as uptime (MTBF not inflated).
+            # ongoing downtime is never miscounted as uptime (MTBF not inflated),
+            # and ALL suppressed time (completed spans + the live one): suppression
+            # is a maintenance window, neither uptime nor downtime — same basis as
+            # availability% (no buckets while suppressed) and MTTR.
+            suppressed = max(0.0, device.total_suppressed_seconds)
+            if device.is_suppressed:
+                suppressed += self._suppressed_span(device, now)
             uptime = (
                 (now - device.monitored_since).total_seconds()
                 - device.total_offline_seconds
                 - in_progress
+                - suppressed
             )
         return {
             "mtbf_hours": round(max(uptime, 0.0) / completed / 3600, 1),
             # MTTR = mean time to REPAIR = mean of COMPLETED repairs only. The
             # open outage isn't repaired yet, so its elapsed time is NOT in the
             # numerator (that would bias MTTR); only total_offline_seconds
-            # (recovery-booked) counts, divided by the completed count.
-            "mttr_minutes": round(device.total_offline_seconds / completed / 60, 1),
+            # (recovery-booked) counts, divided by the completed count. max(0, …) is
+            # belt-and-braces: the booking floor keeps total_offline_seconds ≥0, but
+            # a corrupt/restored negative must never surface as a negative MTTR (F4).
+            "mttr_minutes": round(
+                max(0.0, device.total_offline_seconds) / completed / 60, 1
+            ),
             "offline_events": device.offline_event_count,
         }
 
@@ -318,7 +530,14 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
 
         entity_ids=None resets every monitored entity in this group, including
         suppressed ones — a group reset means "forget this group's history",
-        and suppression only gates alerting/averaging, not whether history exists.
+        and suppression only excludes its own time from the stats, not whether
+        history exists. An ongoing suppression keeps excluding post-reset time
+        (_suppressed_span clamps to the new monitored_since).
+
+        "History" is the PAST: completed outages, booked downtime, availability
+        buckets — all cleared. A device that is offline RIGHT NOW is the present,
+        not history: its live outage carries across the reset as post-reset outage
+        #1 (offline_event_count=1), re-clocked so only post-reset downtime books.
         """
         targets = entity_ids if entity_ids is not None else list(self._entities)
         now = datetime.now(timezone.utc)
@@ -329,13 +548,21 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 continue
             device.offline_event_count = 0
             device.total_offline_seconds = 0.0
+            device.total_suppressed_seconds = 0.0
             device.last_downtime_seconds = None
+            device.reliability_booked_until = None
             device.monitored_since = now
-            # If offline right now, restart the downtime clock so the eventual
-            # recovery only accrues post-reset downtime — otherwise pre-reset
-            # time would be added against a zeroed counter and lost/skewed.
+            # If offline right now, keep the live outage as post-reset outage #1:
+            # restart the downtime clock (so only post-reset time books) AND set the
+            # count to 1 so the eventual recovery's booked seconds have an owning
+            # event. Without count=1 the recovery books seconds against a zeroed
+            # counter → orphan seconds that inflate MTTR once a later outage makes
+            # completed>0. (If the device is also suppressed, its recovery takes the
+            # suppressed-recovery path, which books the observed portion and keeps
+            # the count consistent — see that block.)
             if device.is_offline and device.offline_since is not None:
                 device.offline_since = now
+                device.offline_event_count = 1
         _LOGGER.debug("[%s] Reset statistics for %s", self.group_name, targets)
         self._dirty = True
         # Bump the collapse generation so per-tick memos keyed on it (the
@@ -364,25 +591,94 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         )
         await super().async_config_entry_first_refresh()
         self._setup_state_listeners()
+        self._setup_registry_listeners()
+        # HA stop does NOT unload config entries, so async_shutdown's final save
+        # never runs on restart. Flush here; Store defers the write to FINAL_WRITE.
+        self._unsub_stop = self.hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._async_flush_on_stop
+        )
+
+    async def _async_flush_on_stop(self, _event: Event) -> None:
+        """Persist dirty state when HA stops (listen_once: handle now spent)."""
+        self._unsub_stop = None
+        if self._dirty:
+            await self._async_save_storage()
 
     async def async_shutdown(self) -> None:
-        """Clean up on unload."""
+        """Clean up on unload.
+
+        super().async_shutdown() is the ONLY thing that cancels the base
+        DataUpdateCoordinator poll timer (self._unsub_refresh, re-armed every
+        tick by async_refresh's finally while self._listeners is non-empty) and
+        sets self._shutdown_requested = True. If it does not run, an unloaded or
+        reloaded coordinator keeps polling every SCAN_INTERVAL forever with its
+        own _device_states — a leaked second coordinator that independently
+        re-fires OFFLINE/RECOVERED for the same entity (observed in prod as
+        doubled availability events after a reload).
+
+        Order matters, three parts:
+
+        1. super().async_shutdown() runs FIRST so _shutdown_requested = True is
+           set before any of our own awaits below. A debounce timer or registry
+           event that fires during the final-save await then hits the
+           _shutdown_requested guards in _debounced_group_refresh /
+           _reresolve_membership and no-ops, instead of spawning an
+           async_refresh whose finally would re-arm the poll timer we just
+           cancelled (the label-group re-arm race).
+        2. Cancel the in-flight coalesced-refresh task: a refresh that is
+           already past async_refresh's shutdown guard would otherwise reach its
+           finally and re-arm _unsub_refresh after we cancelled it.
+        3. Then our own unsubscribes + final save. super() is pure cancel (no
+           I/O) and idempotent, so running it first — and even twice, via the
+           base's own on_unload hook — is safe.
+        """
         _LOGGER.debug("[%s] Shutting down coordinator", self.group_name)
+        # 1 + 2: stop the base poll timer and block any re-arm path before we
+        # start awaiting (teardown/save below yields the loop).
+        await super().async_shutdown()
+        if self._refresh_task is not None and not self._refresh_task.done():
+            self._refresh_task.cancel()
+        self._refresh_again = False
+        # 3: our own teardown + final save.
         if self._unsub_state_change is not None:
             self._unsub_state_change()
             self._unsub_state_change = None
-        # Cancel any pending debounce timer and stop the coalesced-refresh loop
-        # from re-running (_refresh_again=False). An in-flight refresh task is
-        # left to complete its current pass — it is short-lived and nulls
-        # _refresh_task itself in its finally, so we do not await it here.
+        for unsub in self._unsub_registry:
+            unsub()
+        self._unsub_registry = []
+        if self._unsub_stop is not None:
+            self._unsub_stop()
+            self._unsub_stop = None
+        if self._label_refresh_timer is not None:
+            self._label_refresh_timer()
+            self._label_refresh_timer = None
         if self._refresh_timer is not None:
             self._refresh_timer()
             self._refresh_timer = None
-        self._refresh_again = False
-        # Final save
         if self._dirty:
             _LOGGER.debug("[%s] Saving dirty storage on shutdown", self.group_name)
             await self._async_save_storage()
+
+    @callback
+    def _schedule_refresh(self) -> None:
+        """Never re-arm the base poll timer once shutdown has started.
+
+        Belt-and-braces over the leak fix: the base ``_async_refresh`` finally
+        re-arms the poll timer via ``_schedule_refresh`` whenever ``self._listeners``
+        is non-empty, and ``_schedule_refresh`` itself has no shutdown guard. On the
+        real reload/unload path this cannot re-arm after ``async_shutdown`` because
+        HA removes the member's OWN entities' listeners during
+        ``async_unload_platforms`` (which runs before the on-unload
+        ``async_shutdown`` hook). Combined entities' listeners are NOT removed by
+        HA; they detach themselves on ``SIGNAL_MEMBER_CHANGED`` (see
+        ``CombinedSubscriptionMixin``), so until then ``_listeners`` may be
+        non-empty. This guard makes the safety independent of HA's unload
+        ORDERING: a CancelledError unwinding through a suspended refresh — or any
+        other caller — can never re-create the 30s timer we just cancelled.
+        """
+        if self._shutdown_requested:
+            return
+        super()._schedule_refresh()
 
     async def _async_load_storage(self) -> None:
         """Load persisted availability data."""
@@ -417,14 +713,17 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             until = datetime.fromisoformat(until_str)
                             if until.tzinfo is None:
                                 until = until.replace(tzinfo=timezone.utc)
-                            if until > datetime.now(timezone.utc):
-                                self._suppressed[entity_id] = until
-                                _LOGGER.debug(
-                                    "[%s] Restored timed suppression for %s until %s",
-                                    self.group_name,
-                                    entity_id,
-                                    until,
-                                )
+                            # Restored even if it expired while HA was down: the
+                            # first tick's expiry branch then books its suppressed
+                            # span (clamped to `until`) and clears suppressed_at,
+                            # instead of the window silently counting as uptime.
+                            self._suppressed[entity_id] = until
+                            _LOGGER.debug(
+                                "[%s] Restored timed suppression for %s until %s",
+                                self.group_name,
+                                entity_id,
+                                until,
+                            )
                         except (ValueError, TypeError):
                             pass
             if "device_states" in stored:
@@ -481,6 +780,28 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     except (ValueError, TypeError):
                         device.monitored_since = None
                     try:
+                        raw_sa = ds.get("suppressed_at")
+                        if raw_sa:
+                            ts = datetime.fromisoformat(raw_sa)
+                            if ts.tzinfo is None:
+                                ts = ts.replace(tzinfo=timezone.utc)
+                            device.suppressed_at = ts
+                        else:
+                            device.suppressed_at = None
+                    except (ValueError, TypeError):
+                        device.suppressed_at = None
+                    try:
+                        raw_bu = ds.get("reliability_booked_until")
+                        if raw_bu:
+                            ts = datetime.fromisoformat(raw_bu)
+                            if ts.tzinfo is None:
+                                ts = ts.replace(tzinfo=timezone.utc)
+                            device.reliability_booked_until = ts
+                        else:
+                            device.reliability_booked_until = None
+                    except (ValueError, TypeError):
+                        device.reliability_booked_until = None
+                    try:
                         raw_lc = ds.get("last_changed")
                         if raw_lc:
                             ts = datetime.fromisoformat(raw_lc)
@@ -491,6 +812,10 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         device.last_changed = None
                     device.offline_event_count = ds.get("offline_event_count", 0)
                     device.total_offline_seconds = ds.get("total_offline_seconds", 0.0)
+                    # Pre-0.8.3 files lack it → 0 (past suppressed spans stay uptime).
+                    device.total_suppressed_seconds = ds.get(
+                        "total_suppressed_seconds", 0.0
+                    )
                     # Enforce the "offline ⇒ no battery %" invariant on restore.
                     # A device persisted offline can carry a stale battery_level
                     # in storage written by <=0.5.5 (which cleared on is_bad, not
@@ -505,6 +830,28 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         None if device.is_offline else ds.get("battery_level")
                     )
                     device.is_low_battery = ds.get("is_low_battery", False)
+                    # Edge flags: without them every restart re-fires `stale` /
+                    # `poor_signal` for conditions that began before it. Stale is only
+                    # restorable when last_changed (also persisted) drives staleness;
+                    # in last_updated mode age is re-read from HA state each poll.
+                    device.is_stale = bool(
+                        ds.get("is_stale", False)
+                        and self._staleness_threshold > 0
+                        and not self._staleness_use_last_updated
+                    )
+                    try:
+                        raw_ss = ds.get("stale_since") if device.is_stale else None
+                        if raw_ss:
+                            ts = datetime.fromisoformat(raw_ss)
+                            if ts.tzinfo is None:
+                                ts = ts.replace(tzinfo=timezone.utc)
+                            device.stale_since = ts
+                    except (ValueError, TypeError):
+                        device.stale_since = None
+                    device.prev_signal_poor = bool(
+                        ds.get("prev_signal_poor", False) and self._signal_enabled
+                    )
+                    device.signal_edge_restored = device.prev_signal_poor
                     if entity_id in self._entities:
                         self._device_states[entity_id] = device
             # Restore persisted host-stall telemetry so a diagnostics download after a
@@ -576,7 +923,10 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 or device.offline_event_count > 0
                 or device.monitored_since is not None
                 or device.is_low_battery
+                or device.is_stale
+                or device.prev_signal_poor
                 or device.last_changed is not None
+                or device.suppressed_at is not None
             ):
                 device_states_data[entity_id] = {
                     "is_offline": device.is_offline,
@@ -592,10 +942,22 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     "monitored_since": device.monitored_since.isoformat()
                     if device.monitored_since
                     else None,
+                    "suppressed_at": device.suppressed_at.isoformat()
+                    if device.suppressed_at
+                    else None,
+                    "reliability_booked_until": device.reliability_booked_until.isoformat()
+                    if device.reliability_booked_until
+                    else None,
                     "offline_event_count": device.offline_event_count,
                     "total_offline_seconds": device.total_offline_seconds,
+                    "total_suppressed_seconds": device.total_suppressed_seconds,
                     "battery_level": device.battery_level,
                     "is_low_battery": device.is_low_battery,
+                    "is_stale": device.is_stale,
+                    "stale_since": device.stale_since.isoformat()
+                    if device.stale_since
+                    else None,
+                    "prev_signal_poor": device.prev_signal_poor,
                     "last_changed": device.last_changed.isoformat()
                     if device.last_changed
                     else None,
@@ -732,31 +1094,38 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             for entity_id, until in self._suppressed.items()
             if entity_id in self._entities
         }
-        availability = await self.hass.async_add_executor_job(
-            AvailabilityStorage.encode_snapshot, frozen
-        )
-        data = {
-            "availability": availability,
-            "suppressed": suppressed_data,
-            "device_states": device_states_data,
-            # Host-stall telemetry, persisted so a diagnostics download after the
-            # restart a freeze usually triggers still reflects the stall history.
-            "stall": {
-                "count": self._save_stall_count,
-                "last_wall_ms": self._last_stall_wall_ms,
-                "last_at": self._last_stall_at,
-                "gc_contaminated_count": self._gc_contaminated_save_count,
-            },
-        }
-        _LOGGER.debug(
-            "[%s] Saving storage: %d availability entries, %d suppressed, %d offline device states",
-            self.group_name,
-            len(data["availability"]),
-            len(data["suppressed"]),
-            len(device_states_data),
-        )
-        await self._store.async_save(data)
+        # The snapshot is complete: clear the flag NOW so a change made while the
+        # encode/disk write is awaited re-marks it dirty and is saved next time
+        # (clearing after the await lost it). A failed/cancelled write re-marks it.
         self._dirty = False
+        try:
+            availability = await self.hass.async_add_executor_job(
+                AvailabilityStorage.encode_snapshot, frozen
+            )
+            data = {
+                "availability": availability,
+                "suppressed": suppressed_data,
+                "device_states": device_states_data,
+                # Host-stall telemetry, persisted so a diagnostics download after the
+                # restart a freeze usually triggers still reflects the stall history.
+                "stall": {
+                    "count": self._save_stall_count,
+                    "last_wall_ms": self._last_stall_wall_ms,
+                    "last_at": self._last_stall_at,
+                    "gc_contaminated_count": self._gc_contaminated_save_count,
+                },
+            }
+            _LOGGER.debug(
+                "[%s] Saving storage: %d availability entries, %d suppressed, %d offline device states",
+                self.group_name,
+                len(data["availability"]),
+                len(data["suppressed"]),
+                len(device_states_data),
+            )
+            await self._store.async_save(data)
+        except BaseException:
+            self._dirty = True
+            raise
         # Timing for Diagnostics.
         total_ms = (time.perf_counter() - t_total0) * 1000
         self._last_save_onloop_cpu_ms = onloop_cpu_ms
@@ -789,6 +1158,180 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         self._unsub_state_change = async_track_state_change_event(
             self.hass, tracked, self._handle_state_change
         )
+
+    @callback
+    def _resolve_label_membership(self) -> None:
+        """Recompute _entities / _non_essential / _signal_map from labels.
+
+        Membership = union of entities carrying one of the group's labels and
+        entities of devices carrying one. Non-essential = members that ALSO carry
+        the NE label. Signal map is auto-built per member (no per-entity wizard for
+        a dynamic set). All synchronous — callers mutate coordinator state without an
+        await in between so a refresh/state-change callback can never interleave a
+        partial membership (HA's loop is single-threaded).
+
+        Guard: a non-empty label set resolving to ZERO entities is treated as a
+        transient registry hiccup — keep the prior membership rather than wipe to
+        empty (which would prune every entity's stored history). A genuinely empty
+        group is expressed by configuring no labels at all (self._label_ids == []).
+        The guard still drops any held member that no longer EXISTS in the entity
+        registry (deleted, not merely untagged — ``async_get`` returns None for a
+        deletion but an entry for an untag): this frees the one case the hiccup guard
+        would otherwise freeze forever — the label removed from its last entity, which
+        was then deleted — without reinstating the history-wipe the guard prevents.
+        """
+        # Full membership = main labels UNION non-essential labels (NE labels ADD
+        # members, parity with a classic group's non-essential entity field). The NE
+        # set is every resolved member carrying any NE label.
+        main_members = resolve_label_members(self.hass, self._label_ids)
+        ne_members = (
+            resolve_label_members(self.hass, self._non_essential_label)
+            if self._non_essential_label
+            else []
+        )
+        resolved = list(dict.fromkeys([*main_members, *ne_members]))
+        ne = set(ne_members)
+        configured = bool(self._label_ids or self._non_essential_label)
+
+        # Hiccup guard: a non-empty label config resolving to ZERO entities is treated
+        # as a transient registry hiccup — keep prior membership rather than wipe
+        # history. Still drop held members that no longer EXIST in the registry
+        # (deleted, async_get→None) vs merely untagged (keeps the frozen-forever case
+        # from stalling).
+        if not resolved and configured and self._entities:
+            ent_reg = er.async_get(self.hass)
+            still_exist = [
+                e for e in self._entities if ent_reg.async_get(e) is not None
+            ]
+            if still_exist != self._entities:
+                _LOGGER.debug(
+                    "[%s] Empty resolve; dropped %d deleted member(s), kept %d",
+                    self.group_name,
+                    len(self._entities) - len(still_exist),
+                    len(still_exist),
+                )
+                self._entities = still_exist
+                self._non_essential = [
+                    e for e in self._non_essential if e in still_exist
+                ]
+            else:
+                _LOGGER.debug(
+                    "[%s] Label resolve empty; keeping prior %d members",
+                    self.group_name,
+                    len(self._entities),
+                )
+            return
+        self._entities = resolved
+        self._non_essential = [e for e in resolved if e in ne]
+        # Auto-detect a signal sensor per member (no per-entity wizard for a dynamic
+        # set), then overlay any stored manual override: a user's explicit
+        # signal-sensor/network-type for a member set in options WINS over auto, while
+        # members with no override (incl. freshly auto-joined ones) keep auto-detect.
+        # Restricted to current members so a stale override for an absent entity stays
+        # inert (it re-applies if that entity rejoins).
+        auto = build_signal_map(self.hass, resolved)
+        stored = self.entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
+        members = set(resolved)
+        for eid, mapping in stored.items():
+            if eid in members and mapping:
+                auto[eid] = mapping
+        self._signal_map = auto
+
+    @callback
+    def _setup_registry_listeners(self) -> None:
+        """Subscribe to registry events so label membership re-resolves live.
+
+        Only label groups listen. Entity- and device-label assignments surface as
+        EVENT_ENTITY_REGISTRY_UPDATED / EVENT_DEVICE_REGISTRY_UPDATED (NOT the label
+        registry event, which fires only on label create/rename/delete). We listen to
+        all three: the two assignment events drive membership, the label event covers
+        a monitored label being deleted/renamed.
+        """
+        if not self._is_label_group:
+            return
+        self._unsub_registry = [
+            self.hass.bus.async_listen(
+                er.EVENT_ENTITY_REGISTRY_UPDATED, self._handle_registry_update
+            ),
+            self.hass.bus.async_listen(
+                dr.EVENT_DEVICE_REGISTRY_UPDATED, self._handle_registry_update
+            ),
+        ]
+
+    @callback
+    def _handle_registry_update(self, event: Event) -> None:
+        """Debounce registry churn, then re-resolve label membership.
+
+        Bulk label edits (UI multi-select) fire a burst of events; coalesce them into
+        one re-resolve via a trailing-edge timer (mirrors _handle_state_change). Both
+        the entity- and device-registry UPDATE payloads carry a ``changes`` dict, so an
+        'update' that does not touch ``labels`` is skipped cheaply (it can't change
+        membership). create/remove carry no changes dict and always re-resolve (a new
+        or removed entity/device may join or leave the label set). An entity rename,
+        enable/disable or device reassignment also changes membership (the monitored
+        id, or whether a disabled entity is resolved at all), so those re-resolve
+        too; a plain name or area edit does not.
+        """
+        if event.data.get("action") == "update" and not (
+            _MEMBERSHIP_CHANGE_KEYS & event.data.get("changes", {}).keys()
+        ):
+            return
+        if self._label_refresh_timer is not None:
+            self._label_refresh_timer()
+        self._label_refresh_timer = async_call_later(
+            self.hass, _STATE_CHANGE_DEBOUNCE, self._reresolve_membership
+        )
+
+    @callback
+    def _reresolve_membership(self, _now: Any) -> None:
+        """Re-resolve membership and, if it changed, re-arm everything.
+
+        Synchronous end to end (no await): re-resolve, prune per-entity state for
+        departed members (_device_states / _suppressed would otherwise keep ghost
+        rows that still surface in collapse maps and count sensors), re-arm state
+        listeners over the new set, and push a refresh. Departed members' on-disk
+        history is pruned on the next save (same as removing an entity from a static
+        group) — accepted v1 behavior.
+        """
+        self._label_refresh_timer = None
+        # A registry event landing after shutdown must not re-resolve/refresh:
+        # the async_request_refresh task below runs async_refresh, whose finally
+        # re-arms the base poll timer (_unsub_refresh) that super().async_shutdown()
+        # cancelled — resurrecting the leaked second coordinator for label groups.
+        if self._shutdown_requested:
+            return
+        before = set(self._entities)
+        before_ne = set(self._non_essential)
+        self._resolve_label_membership()
+        after = set(self._entities)
+        after_ne = set(self._non_essential)
+        # Refresh when EITHER the membership set OR the essential/non-essential split
+        # changed. Tagging an existing member with the NE label (or removing it) leaves
+        # the membership set identical but flips its tier — a real change the card must
+        # reflect, so membership-only comparison would wrongly skip it.
+        if before == after and before_ne == after_ne:
+            return
+        departed = before - after
+        for eid in departed:
+            self._device_states.pop(eid, None)
+            self._suppressed.pop(eid, None)
+        _LOGGER.debug(
+            "[%s] Label membership changed: +%d -%d (now %d), non_essential %d->%d",
+            self.group_name,
+            len(after - before),
+            len(departed),
+            len(after),
+            len(before_ne),
+            len(after_ne),
+        )
+        self._invalidate_collapse()
+        self._setup_state_listeners()
+        # Schedule the async refresh as a task — this is a sync @callback, so a bare
+        # async_request_refresh() call would create an un-awaited coroutine that never
+        # runs (and warns), dropping the push until the next poll. A full refresh (not
+        # async_set_updated_data) is required: the sweep must run to build DeviceStates
+        # for newly-joined members before their state is published.
+        self.hass.async_create_task(self.async_request_refresh())
 
     @callback
     def _handle_state_change(self, event: Event) -> None:
@@ -836,6 +1379,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         strictly serialized, never overlapping.
         """
         self._refresh_timer = None
+        # A debounce timer that fires after shutdown must NOT spawn a refresh:
+        # async_refresh's finally re-arms the base poll timer (_unsub_refresh)
+        # whenever self._listeners is non-empty, re-creating the leaked-coordinator
+        # 30s poll that super().async_shutdown() just cancelled.
+        if self._shutdown_requested:
+            return
         if self._refresh_task is not None and not self._refresh_task.done():
             self._refresh_again = True
             return
@@ -904,6 +1453,24 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 )
 
             device = self._device_states[entity_id]
+            if device.monitored_since is None:
+                # Created by suppress_entity before the first tick, or restored
+                # without a timestamp (pre-0.8 / corrupt file): start the MTBF
+                # uptime clock now instead of reporting MTBF 0.0 forever.
+                # (Earliest known timestamp for a restored legacy record, so an
+                # open or suppressed outage is not treated as starting after it.)
+                device.monitored_since = min(
+                    (
+                        t
+                        for t in (
+                            device.offline_since,
+                            device.suppressed_at,
+                            device.cooldown_start,
+                        )
+                        if t is not None
+                    ),
+                    default=now,
+                )
 
             # Set non-essential flag (must be before suppressed continue so both flags are set)
             device.is_non_essential = entity_id in self._non_essential
@@ -925,6 +1492,13 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             if entity_id in self._suppressed and not device.is_suppressed:
                 device.is_suppressed = True
                 device.suppress_until = self._suppressed[entity_id]
+                # Fallback onset stamp: the persisted suppressed_at (restored above)
+                # is the TRUE onset and is preferred. Only stamp `now` when none was
+                # persisted (e.g. suppression predates this field) — otherwise a cold
+                # restore would reset the clock to restart-time and over-count the
+                # observed outage window.
+                if device.suppressed_at is None:
+                    device.suppressed_at = now
 
             # Check suppression expiry
             if (
@@ -935,9 +1509,32 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 _LOGGER.debug(
                     "[%s] Suppression expired for %s", self.group_name, entity_id
                 )
+                # Book the observed pre-suppression portion now (if still offline),
+                # before clearing suppressed_at — else the normal recovery below
+                # would book the suppressed span too (Finding 1).
+                # Window ended at `until`, not at the (possibly much later, e.g.
+                # after a restart) tick that noticed it: both the pre-suppression
+                # booking/fence and the suppressed span end there, so [until, now]
+                # accrues as observed time (downtime if still offline).
+                end = min(now, device.suppress_until)
+                # Legacy file with no persisted onset: the restore fallback stamped
+                # suppressed_at=now, past `until`. Clamp so booking/fence agree and
+                # [until, now] is booked once.
+                if device.suppressed_at and device.suppressed_at > end:
+                    device.suppressed_at = end
+                self._book_observed_pre_suppression(device, end)
+                device.total_suppressed_seconds += self._suppressed_span(device, end)
+                device.suppression_gap_from = device.suppressed_at
                 device.is_suppressed = False
                 device.suppress_until = None
+                device.suppressed_at = None
                 self._suppressed.pop(entity_id, None)
+                self._dirty = True
+
+            elif not device.is_suppressed and device.suppressed_at is not None:
+                # Self-heal a leftover stamp (pre-0.8.3 file whose suppression
+                # was dropped on load): nothing is suppressed, nothing to book.
+                device.suppressed_at = None
                 self._dirty = True
 
             # Skip suppressed devices for availability tracking;
@@ -947,13 +1544,68 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 device.is_stale = False
                 device.is_low_battery = False
                 # Clear stale offline flag if entity recovered while suppressed;
-                # done silently — no event fires for a suppressed transition.
+                # done silently — no event fires for a suppressed transition. Book
+                # the OBSERVED (pre-suppression) portion of the outage into the
+                # reliability counters so a suppressed-spanning outage isn't a 0-second
+                # phantom repair (which would drag MTTR to 0) — but NOT the suppressed
+                # portion, since the availability%/bucket path records nothing while
+                # suppressed (counting it would make MTTR disagree with availability%).
                 is_bad = state is None or state.state in self._bad_states
+                if not is_bad:
+                    # A bad spell that ended while suppressed is over: a stale
+                    # cooldown_start would back-date the NEXT spell (and its booked
+                    # pre-suppression downtime) to this dead one.
+                    device.cooldown_start = None
                 if not is_bad and device.is_offline:
+                    if device.offline_since is not None:
+                        # Observed window = [eff_start, suppressed_at]. eff_start
+                        # clamps to monitored_since (F1) and the delta floors at 0
+                        # (F4). suppressed_at None (shouldn't happen while suppressed,
+                        # but be safe) ⇒ treat as no observed downtime.
+                        eff_start = device.offline_since
+                        if (
+                            device.monitored_since
+                            and device.monitored_since > eff_start
+                        ):
+                            eff_start = device.monitored_since
+                        # Multi-cycle: if an earlier observed portion of THIS outage
+                        # was already booked (a prior suppress→unsuppress cycle set
+                        # reliability_booked_until), start from there so we don't
+                        # re-book it or re-walk the earlier suppressed span (mirrors
+                        # the normal-recovery clamp).
+                        if (
+                            device.reliability_booked_until
+                            and device.reliability_booked_until > eff_start
+                        ):
+                            eff_start = device.reliability_booked_until
+                        if device.suppressed_at is not None:
+                            observed = (
+                                device.suppressed_at - eff_start
+                            ).total_seconds()
+                        else:
+                            observed = 0.0
+                        if observed > 0:
+                            # Outage opened and was observed before suppression began:
+                            # a real (partial) outage. Book the observed seconds; the
+                            # count bumped at OPEN stays as its owning event.
+                            device.last_downtime_seconds = observed
+                            device.total_offline_seconds += observed
+                        else:
+                            # Outage never observed unsuppressed (suppressed_at <=
+                            # eff_start — only reachable when reset_statistics
+                            # re-clocked offline_since past an earlier suppression).
+                            # Treat as never-opened: remove the counted event. max(0)
+                            # floors the counter — several interacting fixes must keep
+                            # it ≥0, and a negative would feed completed = count −
+                            # (1 if offline) → divide-by-negative → garbage.
+                            device.offline_event_count = max(
+                                0, device.offline_event_count - 1
+                            )
                     device.is_offline = False
                     device.offline_since = None
                     device.recently_offline_at = None
                     device.cooldown_start = None
+                    device.reliability_booked_until = None
                 _LOGGER.debug(
                     "[%s] Skipping suppressed entity %s (until=%s)",
                     self.group_name,
@@ -1000,6 +1652,12 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 and device.battery_level < self._battery_threshold + BATTERY_HYSTERESIS
             ):
                 battery_low = True
+            if self._battery_threshold <= 0:
+                # Battery monitoring off: silently drop any flag/level restored from
+                # storage (or left from before the threshold was set to 0). No
+                # battery_ok event — nothing is monitored — and the flag can't stick.
+                device.is_low_battery = False
+                device.battery_level = None
 
             # Signal check — always clear level when sensor unavailable. Unlike
             # battery (which retains last-known while the entity is healthy),
@@ -1032,9 +1690,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
 
             # Staleness check. Uses last_updated when configured (advances on any
             # state write, including unchanged-value reports); otherwise last_changed.
+            # Only a REACHABLE entity can be stale: a bad-state (offline/cooldown)
+            # entity is never flagged, so a long outage fires no `stale`.
             is_stale = False
             stale_ts = None
-            if self._staleness_threshold > 0 and state:
+            if self._staleness_threshold > 0 and state and not is_bad:
                 # last_updated advances on same-value writes that never fire
                 # state_changed, so read directly from HA state each poll.
                 stale_ts = (
@@ -1151,7 +1811,11 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                         cooldown_elapsed,
                         self._cooldown,
                     )
-                    self._availability_storage.record_online(entity_id, elapsed, now)
+                    self._availability_storage.record_online(
+                        entity_id,
+                        self._with_unsuppress_gap(device, elapsed, elapsed, now),
+                        now,
+                    )
             else:
                 # Device is online
                 if device.is_offline:
@@ -1166,13 +1830,40 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                     )
                     device.last_recovery = now
                     if device.offline_since:
+                        # downtime_seconds on the event payload is the FULL physical
+                        # outage (backdated to cooldown start, BEHAVIOR_REFERENCE
+                        # §3). The reliability booking, though, clamps the start to
+                        # the monitored window (F1 — can't be down before we watched)
+                        # and floors the delta at 0 (F4 — a backward clock jump must
+                        # never book negative downtime). Local eff_start, never mutate
+                        # offline_since (bucket path + payload read the real value).
                         device.last_downtime_seconds = (
                             now - device.offline_since
                         ).total_seconds()
-                        device.total_offline_seconds += device.last_downtime_seconds
+                        eff_start = device.offline_since
+                        if (
+                            device.monitored_since
+                            and device.monitored_since > eff_start
+                        ):
+                            eff_start = device.monitored_since
+                        # If a mid-outage suppression already booked the observed
+                        # pre-suppression portion (reliability_booked_until set at
+                        # the suppression-END edge), book only the remainder from
+                        # there — never re-walk the suppressed span or re-add the
+                        # pre-portion (Finding 1 fix, option C).
+                        book_start = eff_start
+                        if (
+                            device.reliability_booked_until
+                            and device.reliability_booked_until > book_start
+                        ):
+                            book_start = device.reliability_booked_until
+                        device.total_offline_seconds += max(
+                            0.0, (now - book_start).total_seconds()
+                        )
                     device.is_offline = False
                     device.offline_since = None
                     device.recently_offline_at = None
+                    device.reliability_booked_until = None
                     pending_events.append(
                         (
                             EVENT_RECOVERED,
@@ -1185,8 +1876,29 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "offline",
                         )
                     )
+                elif device.reliability_booked_until is not None:
+                    # Fence from a suppression that ended while bad, but the outage
+                    # never opened (recovered within cooldown): drop it so it can't
+                    # clamp a later, unrelated outage.
+                    device.reliability_booked_until = None
+                    self._dirty = True
                 device.cooldown_start = None
-                self._availability_storage.record_online(entity_id, elapsed, now)
+                storage = self._availability_storage
+                online_s = elapsed
+                if not storage.buckets.get(entity_id):
+                    # ponytail: first bucket ever has a fixed 300 s total, so the
+                    # unobserved lead-in of the slot would read as offline (a
+                    # healthy new entity at ~10% for 5 min). Credit it with this
+                    # first observed (online) state. Sum, not max: each tick's elapsed
+                    # lands in the bucket holding its END, so the slot's missing
+                    # time is exactly the lead-in. Survives the compact format.
+                    slot = storage._get_interval_start(now)
+                    online_s += (now - slot).total_seconds()
+                storage.record_online(
+                    entity_id,
+                    self._with_unsuppress_gap(device, online_s, elapsed, now),
+                    now,
+                )
 
             # Record offline time (offline seconds are implicitly tracked
             # as total_seconds - online_seconds in the bucket).
@@ -1197,10 +1909,14 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                 and (now - device.cooldown_start).total_seconds() < self._cooldown
             ):
                 self._availability_storage.record_offline(entity_id, elapsed, now)
+            # Unsuppress-edge marker is one-shot: an offline edge leaves the gap
+            # offline (observed state), and it must never credit a later slot.
+            device.suppression_gap_from = None
 
             # Degraded = not offline but battery low or stale
             if is_stale and not device.is_stale:
                 device.is_stale = True
+                device.stale_since = stale_ts or now
                 pending_events.append(
                     (
                         EVENT_STALE,
@@ -1208,11 +1924,22 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "entity_id": entity_id,
                             "group": self.group_name,
                             "entry_id": self.entry.entry_id,
-                            "stale_since": (stale_ts or now).isoformat(),
+                            "stale_since": device.stale_since.isoformat(),
                         },
                         "stale",
                     )
                 )
+            elif (
+                not is_stale
+                and device.is_stale
+                and is_bad
+                and self._startup_time is not None
+                and (now - self._startup_time).total_seconds() < STARTUP_GRACE_PERIOD
+            ):
+                # Restored stale flag + entity still unavailable right after boot: it
+                # cannot be judged yet. Hold the flag, or the restart fires a bogus
+                # stale_recovered and then re-fires stale once the entity loads.
+                pass
             elif not is_stale and device.is_stale:
                 device.is_stale = False
                 pending_events.append(
@@ -1222,7 +1949,10 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
                             "entity_id": entity_id,
                             "group": self.group_name,
                             "entry_id": self.entry.entry_id,
-                            "stale_since": (stale_ts or now).isoformat(),
+                            # Onset, not the recovery write that just reset age.
+                            "stale_since": (
+                                device.stale_since or stale_ts or now
+                            ).isoformat(),
                         },
                         "stale",
                     )
@@ -1271,7 +2001,20 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             device.is_degraded = (not device.is_offline) and (battery_low or is_stale)
 
             # Signal quality transition events
-            if self._signal_enabled:
+            if self._signal_enabled and (
+                device.signal_edge_restored and device.signal_quality is None
+            ):
+                # Restored edge, no reading yet: keep prev_signal_poor as is. If the
+                # sensor never comes back (startup grace over), drop it silently.
+                if (
+                    self._startup_time is not None
+                    and (now - self._startup_time).total_seconds()
+                    >= STARTUP_GRACE_PERIOD
+                ):
+                    device.prev_signal_poor = False
+                    device.signal_edge_restored = False
+            elif self._signal_enabled:
+                device.signal_edge_restored = False
                 signal_poor = device.signal_quality == "poor"
                 was_poor = device.prev_signal_poor
                 if signal_poor and not was_poor:
@@ -1435,6 +2178,17 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
             self._device_states[eid]
             for eid in self._representatives_matching(predicate)
         ]
+
+    def collapsed_map(self) -> dict[str, str]:
+        """Return the memoized {entity_id -> representative} map (public accessor).
+
+        Thin wrapper over the per-tick-memoized ``_collapsed_map`` so callers that
+        run many predicates over one device set (e.g. the combined group-breakdown
+        build) can resolve the collapse ONCE and dedup per category themselves,
+        instead of re-entering ``representative_states_matching`` per predicate.
+        Identity map when collapse is inactive.
+        """
+        return self._collapsed_map()
 
     def collapsed_entities(self) -> list[str]:
         """Return monitored entities collapsed to one representative per device-key.
@@ -1775,14 +2529,18 @@ class EntityAvailabilityCoordinator(DataUpdateCoordinator[EntityAvailabilityData
         clear in moments. Measuring elapsed time is immune to push rate — a 30s-polled
         sensor and a push-every-2s sensor both need the same real duration.
 
-        good<->ok moves and the None seed commit instantly (good/ok feeds no recorded
-        count). Debounce stacks AFTER hysteresis: while a cross is held,
-        device.signal_quality stays at prev, so the next refresh's hysteresis still
-        applies — both mechanisms resist leaving 'poor'.
+        good<->ok moves and the very first reading commit instantly (good/ok feeds
+        no recorded count). A reading after a None gap seeds instantly too, unless
+        it is poor: that re-entry is a non-poor->poor crossing held at None, so a
+        poor/unavailable flap cannot bypass the debounce. Debounce stacks AFTER
+        hysteresis: while a cross is held, device.signal_quality stays at prev, so
+        the next refresh's hysteresis still applies — both mechanisms resist
+        leaving 'poor'.
         """
         prev = device.signal_quality
-        # Seed: first classify after None commits instantly, no pending.
-        if prev is None:
+        first = not device.signal_seen
+        device.signal_seen = True
+        if prev is None and (first or candidate != "poor"):
             device.signal_pending_poor = None
             device.signal_pending_since = None
             return candidate

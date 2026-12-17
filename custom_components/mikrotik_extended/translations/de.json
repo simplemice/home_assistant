@@ -65,7 +65,9 @@
           "sensor_containers": "Container-Sensoren",
           "sensor_environment": "Umgebungsvariablen-Sensoren",
           "sensor_filter": "Schalter für Filterregeln",
+          "sensor_interface_lists": "Schalter für Mitglieder von Interface-Listen",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Schalter für IPv6-Firewallregeln",
           "sensor_kidcontrol": "Kindersicherung",
           "sensor_lte": "LTE-/5G-Modem-Sensoren",
           "sensor_mangle": "Mangle-Schalter",
@@ -90,7 +92,9 @@
           "sensor_containers": "Sensor und Schalter pro Container zum Überwachen und Starten/Stoppen von Docker-ähnlichen Containern.",
           "sensor_environment": "Sensoren für RouterOS-Umgebungsvariablen.",
           "sensor_filter": "Schalter pro Filterregel zum Aktivieren/Deaktivieren von Firewall-Filterregeln aus HA. Warnung: erstellt eine Entität pro Filterregel.",
+          "sensor_interface_lists": "Schalter pro Mitglied einer Interface-Liste zum Aktivieren/Deaktivieren des Mitglieds aus HA. Warnung: erstellt eine Entität pro Mitglied einer Interface-Liste.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Schalter pro IPv6-Firewallregel (Filter, Raw, NAT und Mangle) zum Aktivieren/Deaktivieren der Regel aus HA. Warnung: erstellt eine Entität pro IPv6-Firewallregel.",
           "sensor_kidcontrol": "Schalter für Kid Control-Geräteprofile (Internetzugang pausieren/fortsetzen).",
           "sensor_lte": "Sensoren pro LTE- oder 5G-Modem: Betreiber, Zugangstechnik, Signalpegel (RSSI, RSRP, RSRQ, SINR, CQI) und Bänder. Eine zusätzliche Abfrage pro Modem bei jedem Zyklus; ein Router ohne Modem wird nicht abgefragt.",
           "sensor_mangle": "Schalter pro Mangle-Regel zum Aktivieren/Deaktivieren von Paketmarkierungsregeln aus HA. Warnung: erstellt eine Entität pro Mangle-Regel.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Container-Sensoren",
           "sensor_environment": "Umgebungsvariablen-Sensoren",
           "sensor_filter": "Schalter für Filterregeln",
+          "sensor_interface_lists": "Schalter für Mitglieder von Interface-Listen",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Schalter für IPv6-Firewallregeln",
           "sensor_kidcontrol": "Kindersicherung",
           "sensor_lte": "LTE-/5G-Modem-Sensoren",
           "sensor_mangle": "Mangle-Schalter",
@@ -212,7 +218,9 @@
           "sensor_containers": "Sensor und Schalter pro Container zum Überwachen und Starten/Stoppen von Docker-ähnlichen Containern.",
           "sensor_environment": "Sensoren für RouterOS-Umgebungsvariablen.",
           "sensor_filter": "Schalter pro Filterregel zum Aktivieren/Deaktivieren von Firewall-Filterregeln aus HA. Warnung: erstellt eine Entität pro Filterregel.",
+          "sensor_interface_lists": "Schalter pro Mitglied einer Interface-Liste zum Aktivieren/Deaktivieren des Mitglieds aus HA. Warnung: erstellt eine Entität pro Mitglied einer Interface-Liste.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Schalter pro IPv6-Firewallregel (Filter, Raw, NAT und Mangle) zum Aktivieren/Deaktivieren der Regel aus HA. Warnung: erstellt eine Entität pro IPv6-Firewallregel.",
           "sensor_kidcontrol": "Schalter für Kid Control-Geräteprofile (Internetzugang pausieren/fortsetzen).",
           "sensor_lte": "Sensoren pro LTE- oder 5G-Modem: Betreiber, Zugangstechnik, Signalpegel (RSSI, RSRP, RSRQ, SINR, CQI) und Bänder. Eine zusätzliche Abfrage pro Modem bei jedem Zyklus; ein Router ohne Modem wird nicht abgefragt.",
           "sensor_mangle": "Schalter pro Mangle-Regel zum Aktivieren/Deaktivieren von Paketmarkierungsregeln aus HA. Warnung: erstellt eine Entität pro Mangle-Regel.",
@@ -249,6 +257,10 @@
       "title": "Unzureichende API-Berechtigungen für {host}",
       "description": "Dem RouterOS-Benutzer **{username}** auf Router **{host}** fehlen folgende Berechtigungen: **{missing}**.\n\nEinige Integrationsfunktionen funktionieren nicht (Schalter, Neustart-Schaltfläche, Kid Control Auto-Setup). Um dies zu beheben, füge die fehlenden Richtlinien zur Benutzergruppe auf dem Router hinzu:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Regeln auf {host}, die sich nicht unterscheiden lassen",
+      "description": "Der Router **{host}** hat in **{menus}** Regeln, die identisch sind oder denselben Kommentar tragen. Home Assistant kann ihre Schalter nur durch eine Nummer auseinanderhalten, die der Reihenfolge folgt, in der die Regeln zuerst gesehen wurden.\n\nDie Nummer bleibt bei ihrer Regel, auch wenn Home Assistant neu startet. Ein Schalter kann nur dann eine andere Regel steuern, wenn die Regeln auf dem Router neu angelegt werden, zum Beispiel nach einem Zurücksetzen der Konfiguration oder dem Einspielen einer Sicherung, oder wenn die gespeicherten Nummern verloren gehen.\n\nGib jeder dieser Regeln auf dem Router einen eigenen Kommentar. Die Schalter bleiben dann bei ihren Regeln, und diese Meldung verschwindet."
+    },
     "encoding_entity_ids": {
       "title": "Entitäts-IDs enthalten weiterhin unlesbaren Text ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} hat die Änderung an {target} abgelehnt. Die Begründung des Routers steht im Log."

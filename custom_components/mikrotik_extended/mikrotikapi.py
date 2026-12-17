@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import re
+import secrets
 import ssl
 from threading import Lock
 from time import sleep, time
@@ -17,10 +18,29 @@ from .const import (
     DEFAULT_ENCODING,
     DEFAULT_LOGIN_METHOD,
 )
+from .log_redaction import mask_secrets
 
 _LOGGER = logging.getLogger(__name__)
 
+
+class QueryRows(list):
+    """The rows of one menu, which remember the menu they were read from.
+
+    Whether a field is a secret can depend on the menu: "value" is one in the
+    script environment and a plain reading everywhere else. The parser logs
+    the rows it is given at debug level, and needs the menu to know what to
+    leave out.
+    """
+
+    path: str | None = None
+
+
 SCRIPT_ENVIRONMENT_PATH = "/system/script/environment"
+# The variable a script run stores its output in until it is read; the random
+# part follows. The environment sensors leave these out.
+SCRIPT_OUTPUT_VARIABLE = "haScriptOutput"
+SCRIPT_OUTPUT_TIMEOUT = 10
+SCRIPT_OUTPUT_POLL = 0.5
 
 # librouteros expects a *callable* for its ``login_method`` argument (singular).
 # Map the configured method name (see DEFAULT_LOGIN_METHOD) to that callable so a
@@ -295,9 +315,13 @@ class MikrotikAPI:
         a hard error, which tears the connection down quietly for the caller's retry.
         """
         try:
-            response = list(response)
-            _LOGGER.debug("API query %s returned %d entries", path, len(response) if response else 0)
-            _LOGGER.debug("API query %s raw response: %s", path, response)
+            response = QueryRows(response)
+            response.path = path
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug("API query %s returned %d entries", path, len(response))
+                # Passwords, keys and script texts stay out of the log: it
+                # ends up in home-assistant.log and in diagnostics downloads.
+                _LOGGER.debug("API query %s raw response: %s", path, mask_secrets(response, path))
             return response, False
         except Exception as e:
             if path == "/system/health" and "no such command prefix" in str(e):
@@ -689,6 +713,129 @@ class MikrotikAPI:
                 return False
 
         return True
+
+    # ---------------------------
+    #   run_script_output
+    # ---------------------------
+    def run_script_output(self, name, timeout=SCRIPT_OUTPUT_TIMEOUT) -> tuple[bool, str]:
+        """Run a script as a job of its own and return what it printed.
+
+        ``run_script`` starts the script inside the API command, where a
+        command of the script that reports progress, ``/tool/fetch`` for one,
+        answers the API instead of the script, and the script gets nothing
+        back from it. Here ``/execute`` starts a job on the router that runs
+        the script the way a terminal does and stores its output in a global
+        variable, which is then read and removed.
+
+        The API never waits inside a command for the script. A connection
+        that is closed while it waits for ``/execute as-string`` takes the
+        API service of RouterOS 7.25 down with it, for every client of the
+        router, so the waiting is done by asking for the variable. A script
+        that is not done in ``timeout`` seconds is stopped.
+
+        A script that fails does not raise a trap this way, so the run is
+        wrapped and prints a mark of its own when the script stops on an
+        error. The stored text begins with a second mark, so the API library
+        never reads an output such as "yes" or "007" as a truth value or a
+        number. The marks are random, so no script prints them by chance.
+        """
+        if self._write_blocked():
+            return False, ""
+
+        token = secrets.token_hex(8)
+        variable, begin, mark = f"{SCRIPT_OUTPUT_VARIABLE}{token}", f"script-output-{token}", f"script-failed-{token}"
+        job = None
+        what = "refused listing /system/script"
+        try:
+            with self.lock:
+                _LOGGER.debug("API query: %s", "/system/script")
+                response = self._connection.path("/system/script")
+                if not response:
+                    self.last_write_failure = "no answer"
+                    return False, ""
+
+                entry_found = None
+                for tmp in response:
+                    if tmp.get("name") == name:
+                        entry_found = tmp[".id"]
+
+                if not entry_found:
+                    self.last_write_failure = "script not found"
+                    _LOGGER.error("Mikrotik %s Script %s not found", self._host, name)
+                    return False, ""
+
+                # The script is addressed by its id, so its name never becomes
+                # part of the command line.
+                what = f"refused running script {name}"
+                inner = f':do {{ /system script run {entry_found} }} on-error={{ :put \\"{mark}\\" }}'
+                command = f':global {variable} ("{begin}" . [:execute script="{inner}" as-string])'
+                reply = tuple(self._connection.rawCmd("/execute", f"=script={command}"))
+                job = reply[0].get("ret") if reply else None
+
+        except Exception as e:
+            self._write_failed("run_script_output", what, e)
+            return False, ""
+
+        # From here on the script is running, so nothing that goes wrong is a
+        # refusal any more: the outcome is the output or it is not known.
+        output = None
+        try:
+            try:
+                deadline = time() + timeout
+                while output is None and time() < deadline:
+                    sleep(SCRIPT_OUTPUT_POLL)
+                    output = self._take_script_output(variable)
+            except (TrapError, MultiTrapError) as e:
+                _LOGGER.warning("Mikrotik %s refused a question about the running script %s: %s", self._host, name, e)
+            if output is None:
+                # Stopped, as a script started by the button is when its
+                # command is given up, so nothing is left running unseen.
+                # The script may have ended in this very moment, so the
+                # variable is looked for once more.
+                with contextlib.suppress(TrapError, MultiTrapError):
+                    if job:
+                        with self.lock:
+                            tuple(self._connection.path("/system/script/job")("remove", **{".id": job}))
+                    output = self._take_script_output(variable)
+        except Exception as e:
+            # The link is gone, and with it the means to stop the job or to
+            # remove the variable; both are left to the router.
+            self._write_failed("run_script_output", f"did not answer while script {name} was running", e)
+            return False, ""
+
+        if output is None:
+            self.last_write_failure = "timed out"
+            _LOGGER.warning(
+                "Mikrotik %s script %s gave no output in %s seconds%s",
+                self._host,
+                name,
+                timeout,
+                " and was stopped" if job else "; the router named no job, so it could not be stopped",
+            )
+            return False, ""
+        output = str(output)
+        if not output.startswith(begin):
+            self.last_write_failure = "timed out"
+            _LOGGER.warning("Mikrotik %s script %s left an output that is not that of this run", self._host, name)
+            return False, ""
+        output = output[len(begin) :]
+        failed = mark in output
+        output = output.replace(mark, "").replace("\r\n", "\n").strip("\n")
+        if failed:
+            self.last_write_failure = "script error"
+            _LOGGER.warning("Mikrotik %s script %s stopped on an error. The reason is in the log of the router.", self._host, name)
+            return False, output
+        return True, output
+
+    def _take_script_output(self, variable):
+        """Read and remove the variable a script run stored its output in; None while there is none."""
+        with self.lock:
+            environment = self._connection.path(SCRIPT_ENVIRONMENT_PATH)
+            for row in environment:
+                if row.get("name") == variable:
+                    tuple(environment("remove", **{".id": row[".id"]}))
+                    return row.get("value", "")
+        return None
 
     # ---------------------------
     #   set_env_variable

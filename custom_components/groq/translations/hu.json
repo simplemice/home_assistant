@@ -47,35 +47,25 @@
             "wrong_api_key": "Érvénytelen API kulcs. Adjon meg egy érvényes API kulcsot.",
             "invalid_url": "Érvénytelen URL. Kérjük, adjon meg egy érvényes URL kódot.",
             "invalid_enabled_features": "Egy vagy több kiválasztott szolgáltatás nem támogatott.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "A kiválasztott modell nem támogatja az érvelési beállításokat.",
-            "unsupported_prompt_caching_model": "A kiválasztott modell nem támogatja a helyi válaszok gyorsítótárazását.",
-            "unsupported_structured_outputs_model": "A kiválasztott modell nem támogatja a strukturált kimeneteket.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "A további kéréstörzs-beállítások nem írhatják felül a modellt, az üzeneteket vagy az adatfolyamot. Ehelyett használja a dedikált mezőket.",
-            "max_completion_tokens_exceeded": "A kiválasztott modell nem támogatja ennyi maximális befejezési tokent.",
-            "invalid_voice": "A kiválasztott hang nem érhető el a kiválasztott modellhez.",
-            "select_voice_for_model": "Válasszon hangot a kiválasztott modellhez.",
             "required": "Ezt a mezőt kötelező kitölteni.",
             "unknown": "Váratlan hiba a API kulcs érvényesítésekor. Kérjük, próbálja újra.",
-            "unknown_error": "Váratlan hiba – kérjük, próbálja újra.",
-            "ffmpeg_required": "Telepítse az ffmpeg-et az opció engedélyezéséhez.",
-            "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Váratlan hiba – kérjük, próbálja újra."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Nem sikerült csatlakozni a Groq-hez. Kérjük, ellenőrizze a hálózati kapcsolatot, és próbálja újra.",
+            "duplicate_api_key": "Egy másik Groq fiók már használja ezt a API kulcsot.",
+            "invalid_auth": "Érvénytelen Groq API kulcs. Adjon meg egy érvényes kulcsot.",
+            "unknown": "Váratlan hiba a API kulcs érvényesítésekor. Kérjük, próbálja újra."
+        },
         "step": {
             "init": {
                 "title": "Konfigurálja a Groq opciókat",
                 "data": {
-                    "api_key": "Groq API kulcs"
+                    "api_key": "Groq API kulcs",
+                    "reset_sample_rate": "Alapértelmezett mintavételi frekvencia használata",
+                    "reset_speed": "Alapértelmezett sebesség használata"
                 },
                 "data_description": {
                     "api_key": "Opcionális csere API kulcs ehhez a Groq fiókhoz."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "Ehhez a Groq-fiókhoz nincs a szolgáltatással kompatibilis aktív modell. Ellenőrizze a modellek elérését a Groq-konzolon, majd próbálja újra.",
                 "model_unavailable": "A kiválasztott modell már nem érhető el ehhez a szolgáltatáshoz. Indítsa újra a beállítást, és válasszon elérhető modellt."
             },
+            "error": {
+                "invalid_response_format": "Érvénytelen válaszformátum.",
+                "unsupported_reasoning_model": "A kiválasztott modell nem támogatja az érvelési beállításokat.",
+                "unsupported_prompt_caching_model": "A kiválasztott modell nem támogatja a helyi válaszok gyorsítótárazását.",
+                "unsupported_structured_outputs_model": "A kiválasztott modell nem támogatja a strukturált kimeneteket.",
+                "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "A további kéréstörzs-beállítások nem írhatják felül a modellt, az üzeneteket vagy az adatfolyamot. Ehelyett használja a dedikált mezőket.",
+                "max_completion_tokens_exceeded": "A kiválasztott modell nem támogatja ennyi maximális befejezési tokent.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "A webes kereséshez támogatott GPT-OSS-modell szükséges.",
+                "browser_search_structured_output": "A webes keresés nem használható strukturált válaszokkal együtt.",
+                "invalid_reasoning_effort": "Válassz a modell által támogatott gondolkodási szintet, vagy távolítsd el a reasoning_effort paramétert a kérés speciális beállításaiból."
+            },
             "step": {
                 "text_generation": {
                     "title": "Szöveggenerálás",
@@ -104,6 +109,7 @@
                         "model": "Modell",
                         "system_prompt": "Rendszerkérdés",
                         "temperature": "Hőmérséklet",
+                        "reset_temperature": "Alapértelmezett hőmérséklet használata",
                         "advanced_options": "További kérési beállítások konfigurálása",
                         "protect_free_tier": "Free-Tier Protection",
                         "llm_hass_api": "Home Assistant LLM API"
@@ -115,29 +121,29 @@
                         "temperature": "A válaszváltoztatást szabályozza. Az alacsonyabb értékek kiszámíthatóbbak; a magasabb értékek kreatívabbak.",
                         "advanced_options": "További vezérlőket nyit meg a kevésbé gyakori Groq csevegési kérési lehetőségekhez.",
                         "protect_free_tier": "Amikor a Groq azt jelenti, hogy ez a szolgáltatás elérte a kérések vagy token korlátot, a Home Assistant csak ezt a szolgáltatást szünetelteti a Groq visszaállítási idejéig, mielőtt további kéréseket küldene.",
-                        "llm_hass_api": "Home Assistant LLM APIs that this Assist agent may use for tool calls. Leave empty to disable Home Assistant tool access."
+                        "llm_hass_api": "A megosztott Assist hangfolyamatokhoz válassza a Device control eszközkészletet. A Home Assistant (admin only) eszközöket külön, rendszergazdáknak fenntartott ügynökhöz adja hozzá. Ha mindkét készletet kiválasztja, az egész ügynököt csak rendszergazdák használhatják. A Home Assistant eszközeinek letiltásához hagyja üresen a mezőt."
                     }
                 },
                 "text_generation_advanced": {
                     "title": "További szöveggenerálási beállítások",
                     "data": {
-                        "max_tokens": "Maximális befejezési tokenek",
-                        "top_p": "Felső P",
-                        "stop": "Állítsa le a sorozatokat",
-                        "seed": "Mag",
+                        "max_tokens": "Kimeneti tokenek maximális száma",
+                        "top_p": "Top P",
+                        "stop": "Leállítási szekvenciák",
+                        "seed": "Seed",
                         "service_tier": "Szolgáltatási szint",
                         "stream": "Assist válaszok streamelése",
                         "reasoning_effort": "Okoskodás",
                         "reasoning_format": "Indoklás formátuma",
                         "include_reasoning": "Tartalmazza az érvelést",
                         "prompt_caching": "Helyi válaszgyorsítótár",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Strukturált kimenetek használata",
                         "schema_name": "Sémanév",
                         "schema": "JSON schema",
                         "strict": "Szigorú sémamód",
                         "request_body_options": "További kéréstörzs opciók",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Alapértékek visszaállítása ezekhez"
                     },
                     "data_description": {
                         "max_tokens": "Korlátozza a Groq válaszban generálható tokenek számát.",
@@ -150,12 +156,11 @@
                         "reasoning_format": "Hogyan mutatják be a támogatott érvelési modellek érvelési tartalmat.",
                         "include_reasoning": "Indoklási tartalmat kér a támogatott modelleken, ha nincs beállítva érvelési formátum.",
                         "prompt_caching": "Gyorsítótárak a Home Assistant szolgáltatás válaszainak helyileg a támogatott modellekhez.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "JSON kódot kér, amely követi a konfigurált sémát, amikor ezt a szolgáltatást adatgenerálásra használják.",
                         "schema_name": "A sémával együtt a Groq számára elküldött rövid azonosító.",
                         "schema": "JSON Schema objektum elküldve response_format.json_schema.sémaként.",
                         "strict": "Groq korlátozott dekódolást használ, ha a kiválasztott modell támogatja a szigorú strukturált kimeneteket.",
-                        "request_body_options": "A JSON objektum beolvasztva a csevegés befejezését kérő törzsbe. Használja ezt a mezőt minden olyan Groq csevegés-létrehozási opcióhoz, amely nem jelenik meg dedikált mezőként, ideértve a citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "A JSON objektum beolvasztva a csevegés befejezését kérő törzsbe. Használja ezt a mezőt minden olyan Groq csevegés-létrehozási opcióhoz, amely nem jelenik meg dedikált mezőként, ideértve a citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
@@ -183,7 +188,7 @@
                         "model": "Modell",
                         "language": "Nyelv",
                         "prompt": "Szókincs és kontextus",
-                        "protect_free_tier": "Free-Tier Protection"
+                        "protect_free_tier": "Az ingyenes keret védelme"
                     },
                     "data_description": {
                         "name": "A beszéd-szöveg szolgáltatáspéldány barátságos neve.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "Ehhez a Groq-fiókhoz nincs a szolgáltatással kompatibilis aktív modell. Ellenőrizze a modellek elérését a Groq-konzolon, majd próbálja újra.",
                 "model_unavailable": "A kiválasztott modell már nem érhető el ehhez a szolgáltatáshoz. Indítsa újra a beállítást, és válasszon elérhető modellt."
             },
+            "error": {
+                "invalid_response_format": "Érvénytelen válaszformátum.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "Támogatott OGG-mintavételi frekvenciák (Hz) — 8000, 16000, 24000, 48000. Az örökölt frekvencia törléséhez válassza az „Alapértelmezett mintavételi frekvencia használata” lehetőséget.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "A kiválasztott hang nem érhető el a kiválasztott modellhez.",
+                "select_voice_for_model": "Válasszon hangot a kiválasztott modellhez.",
+                "ffmpeg_required": "Telepítse az ffmpeg-et az opció engedélyezéséhez."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Text-to-Speech",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Free-Tier Protection",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Alapértelmezett mintavételi frekvencia használata",
+                        "reset_speed": "Alapértelmezett sebesség használata"
                     },
                     "data_description": {
                         "name": "A Szövegfelolvasó szolgáltatáspéldány barátságos neve.",
@@ -254,13 +271,15 @@
                         "name": "Név",
                         "model": "Modell",
                         "system_prompt": "Rendszerkérdés",
-                        "protect_free_tier": "Free-Tier Protection"
+                        "protect_free_tier": "Free-Tier Protection",
+                        "prompt_caching": "Helyi válaszgyorsítótár"
                     },
                     "data_description": {
                         "name": "A képfelismerő szolgáltatáspéldány barátságos neve.",
                         "model": "A képek vizsgálatára használt Groq látásmodell.",
                         "system_prompt": "Opcionális utasítások, amelyek eligazítják a képkérdések megválaszolását.",
-                        "protect_free_tier": "Amikor a Groq azt jelenti, hogy ez a szolgáltatás elérte a kérések vagy token korlátot, a Home Assistant csak ezt a szolgáltatást szünetelteti a Groq visszaállítási idejéig, mielőtt további kéréseket küldene."
+                        "protect_free_tier": "Amikor a Groq azt jelenti, hogy ez a szolgáltatás elérte a kérések vagy token korlátot, a Home Assistant csak ezt a szolgáltatást szünetelteti a Groq visszaállítási idejéig, mielőtt további kéréseket küldene.",
+                        "prompt_caching": "Azonos kép és utasítás esetén a helyben tárolt válaszok újbóli felhasználása."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "A Groq szolgáltatásmodell konfigurációja érvénytelen",
             "description": "A Groq {service_name} szolgáltatás a {model} modell használatára van konfigurálva, de ez a modell nem támogatja a {feature}-t. Válasszon egy olyan modellt, amely támogatja ezt a szolgáltatástípust."
+        },
+        "model_terms": {
+            "title": "A Groq-modell feltételeinek áttekintése",
+            "description": "Olvasd el a(z) {model} használati feltételeit a Groq konzolján. Ha egyetértesz velük, fogadd el őket, vagy válassz másik modellt ehhez a szolgáltatáshoz."
+        },
+        "model_permissions": {
+            "title": "A Groq-modellhez való hozzáférés korlátozott",
+            "description": "Ellenőrizd, hogy a Groq szervezeted és projekted is engedélyezi-e a(z) {model} használatát, vagy válassz másik modellt ehhez a szolgáltatáshoz."
+        },
+        "model_retired": {
+            "title": "Válassz másik Groq-modellt",
+            "description": "A Groq már nem kínálja a(z) {model} modellt ehhez a fiókhoz. Állítsd be újra az érintett szolgáltatást. Képekhez próbáld ki a Qwen 3.8, szövegekhez a GPT-OSS modellt. Ha a Compoundot használtad, külön ellenőrizd a webes keresés beállításait."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Válasszon ki egy hangfájlt vagy helyi hangútvonalat"
         },
         "audio_too_large": {
-            "message": "A kiválasztott hang túl nagy; a maximális méret {limit_mb} MB"
+            "message": "A kiválasztott hang túl nagy; a maximális méret {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "A Groq érvénytelen választ adott"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "A webes kereséshez támogatott GPT-OSS-modell szükséges."
+        },
+        "browser_search_structured_output": {
+            "message": "A webes keresés nem használható strukturált válaszokkal együtt."
+        },
+        "invalid_sampling_option": {
+            "message": "Javítsa ki vagy állítsa vissza a mentett Groq-beállítást ({option})."
+        },
+        "invalid_chat_response_format": {
+            "message": "A response_format értéke karakterlánc vagy olyan objektum legyen, amelynek type mezője nem üres."
+        },
+        "registry_conflict": {
+            "message": "Egy Groq-entitás vagy -eszköz azonosítója már egy másik szolgáltatáshoz tartozik. A fiók újratöltése előtt oldja fel az ütközést a nyilvántartásban."
+        },
+        "structured_incompatible": {
+            "message": "A JSON-séma szerinti válasz nem használható adatfolyamként vagy eszközökkel együtt."
+        },
+        "strict_unsupported": {
+            "message": "Kapcsolja ki a szigorú módot, vagy válasszon kompatibilis modellt."
+        },
+        "strict_schema_invalid": {
+            "message": "Minden objektumnál állítsa az additionalProperties értékét false értékre, és sorolja fel az összes tulajdonságot a required listában."
+        },
+        "image_request_too_large": {
+            "message": "A képeket tartalmazó kérés a base64-adatokkal, az utasításokkal és az előzményekkel együtt legfeljebb 20 MB lehet. Használjon kisebb képeket."
+        },
+        "long_recording_format": {
+            "message": "Hosszú felvételekhez időbélyegek nélküli JSON-formátum szükséges."
+        },
+        "audio_busy": {
+            "message": "A hangfeldolgozás foglalt. Próbálja újra egy másik feladat befejezése után."
+        },
+        "schema_required": {
+            "message": "Adjon meg egy sémát, vagy távolítsa el a strict és a schema_name mezőt."
+        },
+        "long_recording_duration": {
+            "message": "A hosszú felvételek legfeljebb 30 percesek lehetnek."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Válassz a modell által támogatott gondolkodási szintet, vagy távolítsd el a reasoning_effort paramétert a kérés speciális beállításaiból."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "JSON-séma",
+                    "description": "Opcionális JSON-séma a kompatibilis modellek strukturált válaszaihoz."
+                },
+                "schema_name": {
+                    "name": "Séma neve",
+                    "description": "A sémával együtt a Groqnak küldött név. Betűket, számokat, aláhúzásjeleket vagy kötőjeleket használjon."
+                },
+                "strict": {
+                    "name": "Szigorú mód",
+                    "description": "Megköveteli a séma pontos betartását, ha a modell támogatja a szigorú módot."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Hanganyag átírása",
+            "description": "Hangfájlt ír át egy beállított Groq beszéd-szöveg szolgáltatással.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Groq-fiók",
+                    "description": "Válassza ki a használni kívánt Groq-fiókot. Ha csak egy fiók van beállítva, hagyja ki a mezőt."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Groq-szolgáltatás",
+                    "description": "Válassza ki a beállított beszéd-szöveg szolgáltatást. Amikor az integráció fut, a Home Assistant a betöltött Groq-szolgáltatásokat jeleníti meg a legördülő listában."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Hangfájl",
+                    "description": "Válasszon hangfájlt a Home Assistant médiatárából. Ha helyi elérési utat ad meg, hagyja ki a mezőt."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "A hangfájl helyi elérési útja",
+                    "description": "Az opcionális helyi elérési utat engedélyezni kell a Home Assistant allowlist_external_dirs beállításában. Ha a médiatárból választ fájlt, hagyja ki a mezőt."
                 },
                 "model": {
-                    "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "name": "Modell",
+                    "description": "Az átíráshoz másik Groq-modellt is választhat. A kiválasztott szolgáltatás modelljének használatához hagyja ki a mezőt."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Nyelv",
+                    "description": "Megadhatja a felvétel nyelvét az átíráshoz. A kiválasztott szolgáltatás nyelvének használatához hagyja ki a mezőt."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Szókincs és kontextus",
+                    "description": "Megadhatja a szövegkörnyezetet vagy a szavak helyes írásmódját. A kiválasztott szolgáltatás szókincsének és kontextusának használatához hagyja ki a mezőt."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Válaszformátum",
+                    "description": "A JSON a szöveget adja vissza. A részletes JSON az időzítésre és a beszéd minőségére vonatkozó metaadatokat is tartalmazza."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Időbélyegek",
+                    "description": "Válasszon szavankénti, szakaszonkénti vagy mindkét típusú időbélyeget. Ehhez részletes JSON szükséges."
+                },
+                "long_recording": {
+                    "name": "Hosszú felvétel",
+                    "description": "A legfeljebb 64 MiB méretű és 30 perces felvételek feldolgozása helyben, az ffmpeg segítségével. Az átfedő részek feltöltése növelheti a Groq használatát. Időbélyegek nélküli JSON szükséges."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "Részletes JSON"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Szó",
+                "segment": "Szakasz"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Kimeneti tokenek maximális száma",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Leállítási szekvenciák"
             }
         }
     }

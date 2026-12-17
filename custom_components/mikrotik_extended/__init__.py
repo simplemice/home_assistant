@@ -10,10 +10,11 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import HomeAssistant, SupportsResponse
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, ServiceValidationError
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady, ServiceValidationError, Unauthorized, UnknownUser
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 
 _MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}[:\-]){5}[0-9A-Fa-f]{2}$")
 # RouterOS script environment variable names are identifiers. Restricting the
@@ -25,7 +26,9 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_PORT, CONF_SSL, C
 
 from .const import DEFAULT_VERIFY_SSL, DOMAIN, PLATFORMS
 from .coordinator import MikrotikCoordinator, MikrotikData, MikrotikTrackerCoordinator
-from .mikrotikapi import MikrotikAPI
+from .entity import raise_write_failed
+from .log_redaction import mask_secrets, mask_store
+from .mikrotikapi import SCRIPT_OUTPUT_TIMEOUT, MikrotikAPI
 
 SCRIPT_SCHEMA = vol.Schema({vol.Required("router"): cv.string, vol.Required("script"): cv.string})
 
@@ -137,9 +140,30 @@ def _make_send_magic_packet(hass: HomeAssistant):
     return async_send_magic_packet
 
 
+async def _require_admin(hass: HomeAssistant, call) -> None:
+    """Turn the call away unless an administrator made it, or nobody did.
+
+    The rule Home Assistant applies to its own admin services: a call with no
+    user behind it passes. An automation runs that way, and only an
+    administrator can write one. A Home Assistant script carries the user
+    who started it, and is checked like that user. The helper that registers
+    such a service drops whatever the service returns, in every version supported
+    here, so a service that answers has to check by itself.
+    """
+    if not call.context.user_id:
+        return
+    user = await hass.auth.async_get_user(call.context.user_id)
+    if user is None:
+        raise UnknownUser(context=call.context)
+    if not user.is_admin:
+        raise Unauthorized(context=call.context)
+
+
 def _make_api_test(hass: HomeAssistant):
     async def async_api_test(call):
         """Test a raw Mikrotik API call and return the response."""
+        # It reads any menu of the router, so it is for administrators only.
+        await _require_admin(hass, call)
         path = call.data["path"]
         limit = call.data.get("limit", 10)
         host_filter = call.data.get("host")
@@ -151,11 +175,14 @@ def _make_api_test(hass: HomeAssistant):
             try:
                 if use_coordinator_data:
                     data = coordinator.data.get(path) if coordinator.data else None
-                    formatted = _format_coordinator_data(data, limit)
+                    # The answer is meant for an issue, like a diagnostics
+                    # download, and leaves out the same secrets.
+                    formatted = _format_coordinator_data(mask_store(path, data), limit)
                     results[router_host] = formatted if formatted is not None else {"error": f"No coordinator data for path '{path}'"}
                 else:
                     raw = await hass.async_add_executor_job(coordinator.api.query, path)
-                    results[router_host] = _format_raw_api_result(raw, limit)
+                    menu = "/" + path.strip("/ ")
+                    results[router_host] = _format_raw_api_result(mask_secrets(raw, menu), limit)
             except Exception as exc:
                 results[router_host] = {"error": str(exc)}
 
@@ -215,6 +242,56 @@ def _make_set_environment(hass: HomeAssistant):
                 await entry_data.data_coordinator.async_request_refresh()
 
     return async_set_environment
+
+
+def _make_run_script(hass: HomeAssistant):
+    async def async_run_script(call):
+        """Run a script of the router and hand back what it printed.
+
+        The script button starts a script inside the API command. This action
+        starts it as a job of its own, the way a terminal does, which is what
+        a script that reads the answer of /tool/fetch needs.
+        """
+        # It runs any script of the router and reads what it prints, so it is
+        # for administrators only.
+        await _require_admin(hass, call)
+        name = call.data["name"]
+        host_filter = call.data.get("host")
+        timeout = call.data["timeout"]
+
+        results = {}
+        failed_on = None
+        for _entry, entry_data, router_host in _iter_runtime_entries(hass, host_filter):
+            coordinator = entry_data.data_coordinator
+            success, output = await hass.async_add_executor_job(coordinator.api.run_script_output, name, timeout)
+            # Read before anything else writes to the router: the refresh
+            # below can, and each write starts by clearing the reason.
+            reason = coordinator.api.last_write_failure
+            # The router sends text as single bytes; read it the way the
+            # names and comments of the router are read.
+            results[router_host] = {"success": success, "output": coordinator._decode_text(output)}
+            if not success:
+                results[router_host]["reason"] = reason or "unknown"
+                failed_on = failed_on or (coordinator, reason)
+            # A script that stopped half way may have changed something too.
+            await coordinator.async_request_refresh()
+
+        if not results:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="no_router_matches",
+                translation_placeholders={"host": host_filter or "(any)"},
+            )
+        if call.return_response:
+            # The caller reads the outcome, and the output of a script that
+            # stopped half way is part of it.
+            return {"result": results}
+        if failed_on is not None:
+            coordinator, reason = failed_on
+            raise_write_failed(coordinator, f"script {name}", reason)
+        return None
+
+    return async_run_script
 
 
 def _make_shutdown(hass: HomeAssistant):
@@ -327,6 +404,20 @@ async def async_setup(hass: HomeAssistant, _config: dict) -> bool:  # NOSONAR â€
 
     hass.services.async_register(
         DOMAIN,
+        "run_script",
+        _make_run_script(hass),
+        schema=vol.Schema(
+            {
+                vol.Required("name"): cv.string,
+                vol.Optional("host"): cv.string,
+                vol.Optional("timeout", default=SCRIPT_OUTPUT_TIMEOUT): vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
+            }
+        ),
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
+    hass.services.async_register(
+        DOMAIN,
         "set_environment",
         _make_set_environment(hass),
         schema=vol.Schema(
@@ -418,6 +509,11 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
         coordinator = config_entry.runtime_data.data_coordinator
         if coordinator and coordinator.api:
             await hass.async_add_executor_job(coordinator.api.close)
+        # Only an entry that did unload stops saving. One that Home Assistant
+        # keeps, because a platform would not unload, goes on reading the
+        # router, and has to go on saving what it reads.
+        if coordinator and unload_ok:
+            await coordinator.async_write_rule_numbers()
 
     return unload_ok
 
@@ -426,7 +522,20 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
 #   async_remove_entry
 # ---------------------------
 async def async_remove_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> None:
-    """Clean up router-side resources when the integration is removed."""
+    """Clean up router-side resources and repair issues when the integration is removed."""
+    # The repair issues of this entry would otherwise stay listed until
+    # Home Assistant restarts, pointing at a router that is no longer set up.
+    for key in (*MikrotikCoordinator._LEGACY_ISSUE_IDS, MikrotikCoordinator.ENCODING_ISSUE_ID, MikrotikCoordinator.DUPLICATE_RULES_ISSUE_ID):
+        ir.async_delete_issue(hass, DOMAIN, f"{key}_{config_entry.entry_id}")
+    # So would the numbers kept for its identical rules. An entry that would
+    # not unload is removed all the same, with its coordinator still reading
+    # the router, so that one is told to save no more first.
+    runtime = getattr(config_entry, "runtime_data", None)
+    coordinator = getattr(runtime, "data_coordinator", None)
+    if coordinator:
+        await coordinator.async_write_rule_numbers()
+    await MikrotikCoordinator.rule_numbers_store(hass, config_entry.entry_id).async_remove()
+
     api = MikrotikAPI(
         config_entry.data[CONF_HOST],
         config_entry.data[CONF_USERNAME],

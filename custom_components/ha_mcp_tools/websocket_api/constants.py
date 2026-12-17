@@ -8,21 +8,31 @@ from homeassistant.generated.config_flows import FLOWS
 
 from .. import (
     automation_config,
+    blueprint_checks,
     card_definitions,
+    config_entry_health,
+    config_file_items,
+    config_keys,
     config_references,
     core_contract,
+    energy_suggestions,
     entity_restore,
     flow_outline,
-    flow_record,
+    flow_step,
     helper_collections,
+    history_page,
+    loaded_config,
+    recorder_status,
+    scene_editor,
     todo_items,
+    update_entities,
 )
-from ..const import MAX_OAUTH_CALLBACK_LENGTH, MAX_OAUTH_CALLBACKS
+from ..oauth_redirect_allowlist import MAX_OAUTH_CALLBACK_LENGTH, MAX_OAUTH_CALLBACKS
 from . import logbook as _logbook
+from . import trace_context as _trace_context
 
 __all__ = [
     "ALL_SEARCH_TYPES",
-    "BLUEPRINT_DOMAINS",
     "CALL_SERVICE_DEFAULT_TIMEOUT",
     "CALL_SERVICE_MAX_TIMEOUT",
     "CAPABILITIES",
@@ -58,6 +68,7 @@ __all__ = [
     "WS_DASHBOARD_EDIT",
     "WS_DEVICE_GET",
     "WS_DEVICE_LIST",
+    "WS_ENTITY_ALIASES",
     "WS_ENTITY_ENRICH",
     "WS_ENTITY_LOOKUP",
     "WS_EXPOSURE",
@@ -69,6 +80,7 @@ __all__ = [
     "WS_OVERVIEW",
     "WS_REFERENCE_DATA",
     "WS_REGISTRIES",
+    "WS_REGISTRY_FIELDS",
     "WS_REGISTRY_LOOKUP",
     "WS_SEARCH",
     "WS_SERVER_ENTRY",
@@ -77,6 +89,7 @@ __all__ = [
     "WS_STATES",
     "WS_SYSTEM_SNAPSHOT",
     "WS_TEMPLATE_DIAGNOSE",
+    "WS_TRACE_CONTEXT",
     "_SPLIT_RE",
 ]
 
@@ -91,17 +104,20 @@ WS_BLUEPRINT_GET = f"{WS_API_PREFIX}/blueprint_get"
 WS_DEVICE_GET = f"{WS_API_PREFIX}/device_get"
 WS_DEVICE_LIST = f"{WS_API_PREFIX}/device_list"
 WS_ENTITY_ENRICH = f"{WS_API_PREFIX}/entity_enrich"
+WS_ENTITY_ALIASES = f"{WS_API_PREFIX}/entity_aliases"
 WS_EXPOSURE = f"{WS_API_PREFIX}/exposure"
 WS_CONFIG_ENTRIES = f"{WS_API_PREFIX}/config_entries"
 WS_REGISTRY_LOOKUP = f"{WS_API_PREFIX}/registry_lookup"
 WS_SYSTEM_SNAPSHOT = f"{WS_API_PREFIX}/system_snapshot"
 WS_ENTITY_LOOKUP = f"{WS_API_PREFIX}/entity_lookup"
 WS_REGISTRIES = f"{WS_API_PREFIX}/registries"
+WS_REGISTRY_FIELDS = f"{WS_API_PREFIX}/registry_fields"
 WS_DASHBOARDS = f"{WS_API_PREFIX}/dashboards"
 WS_DASHBOARD_EDIT = f"{WS_API_PREFIX}/dashboard_edit"
 WS_SERVICES_LIST = f"{WS_API_PREFIX}/services_list"
 WS_REFERENCE_DATA = f"{WS_API_PREFIX}/reference_data"
 WS_LOGBOOK_EVENTS = f"{WS_API_PREFIX}/logbook_events"
+WS_TRACE_CONTEXT = f"{WS_API_PREFIX}/trace_context"
 WS_SERVER_ENTRY = f"{WS_API_PREFIX}/server_entry"
 WS_SERVER_ENTRY_UPDATE = f"{WS_API_PREFIX}/server_entry_update"
 WS_CALL_EVENT = f"{WS_API_PREFIX}/call_event"
@@ -124,6 +140,10 @@ CAPABILITIES: list[str] = [
     "search",
     # Location/state filters precede pagination; search accepts any result window.
     "search_unified",
+    "search_editor_bodies",
+    "search_entry_references",
+    "search_disabled_entities",
+    "registry_name_search",
     # A flag on search: gates its additive result_fields request and generic
     # is_group/member_entity_ids response fields.
     "search_entity_membership",
@@ -140,6 +160,7 @@ CAPABILITIES: list[str] = [
     # advertised, so an older build simply serves the parsed body and the server
     # looks for the text elsewhere.
     "blueprint_text",
+    *blueprint_checks.CAPABILITIES,
     # A flag on the read_file service: gates its ``keep_line_endings`` field,
     # which returns CRLF as stored. The server's file auto-backup asks for it
     # only when this is advertised; an older build rejects the unknown field.
@@ -153,7 +174,14 @@ CAPABILITIES: list[str] = [
     # unless this flag accompanies the individual command capability.
     "device_registry_child_semantics",
     "entity_enrich",
+    "entity_aliases",
+    # A flag on entity_enrich: each entity carries ``full_name``, the name Core
+    # composes, as the overview's ``full_name``.
+    "entity_enrich_full_name",
     "exposure",
+    # A flag on exposure: each ``entity_info`` row carries ``full_name``, the
+    # name Core composes, as entity_enrich does.
+    "exposure_full_name",
     "config_entries",
     # A flag on config_entries: gates its opt-in ``include_subentry_data``, the
     # scrubbed subentry ``data`` the server's config_subentry backups capture.
@@ -164,7 +192,11 @@ CAPABILITIES: list[str] = [
     "registry_lookup",
     "system_snapshot",
     "entity_lookup",
+    # A flag on entity_lookup: each match carries ``loaded``, whether the
+    # domain's entity component holds the entity.
+    "entity_lookup_loaded",
     "registries",
+    "registry_fields",
     "dashboards",
     "dashboard_edit",
     # A flag, not a standalone command: gates the additive whole-document
@@ -187,6 +219,7 @@ CAPABILITIES: list[str] = [
     # entity names) with the entity/device/context filter set; the server's
     # ``ha_get_logs`` logbook source prefers it and falls back to REST/WS.
     *_logbook.CAPABILITIES,
+    *_trace_context.CAPABILITIES,
     # A flag, not a standalone command: gates the optional ``visibility`` param
     # the server may pass to ``ha_mcp_tools/search`` so an old component that
     # would ignore the param is never sent it (param-sniffing is banned for
@@ -197,7 +230,14 @@ CAPABILITIES: list[str] = [
     # server sends that key only to a component advertising this flag, and with
     # an active allowlist requires the flag or falls back to its legacy resolver.
     "search_visibility_allowlist_authorization",
+    # A semantic flag on search_visibility: this component understands the
+    # ``enforce`` wire key and then omits the config records that reference a
+    # hidden entity. The server sends an enforcing search here only with it.
+    "search_visibility_enforce",
     "server_entry",
+    # A flag on server_entry: gates its ``install_pending`` field, whether the
+    # configured spec still waits for its install.
+    "server_entry_install_pending",
     # The WRITE counterpart of ``server_entry`` (Phase 3). The server gates its
     # ``ha_dev_manage_server(update_source)`` embedded-mode direct-write on this; an
     # old component that lacks it is never sent the frame and the server stays on its
@@ -226,22 +266,38 @@ CAPABILITIES: list[str] = [
     core_contract.CAPABILITY,
     core_contract.INTEGRATION_CAPABILITY,
     todo_items.CAPABILITY,
-    flow_record.CAPABILITY,
+    update_entities.CAPABILITY,
     flow_outline.CAPABILITY,
+    flow_step.CAPABILITY,
+    scene_editor.CAPABILITY,
+    config_keys.CAPABILITY,
+    energy_suggestions.CAPABILITY,
+    config_entry_health.CAPABILITY,
     automation_config.CAPABILITY,
+    automation_config.SCRIPT_LOOKUP_CAPABILITY,
     config_references.CAPABILITY,
+    config_file_items.CAPABILITY,
+    loaded_config.CAPABILITY,
+    recorder_status.CAPABILITY,
     *card_definitions.CAPABILITIES,
+    history_page.CAPABILITY,
+    "fault_log",
+    "system_log_entries",
+    "core_log_window",
+    "core_log_records",
+    "supervisor_log",
+    "log_time_window",
+    "app_details",
+    "app_ingress",
+    # app_ingress's WebSocket (every frame both ways, subprotocols, queued
+    # sends) and a raw-bytes HTTP body.
+    "app_ingress_frames",
 ]
 
 # The registry kinds ``ha_mcp_tools/registries`` can serve. The WS schema gates
 # on this so an out-of-range kind never reaches the reader; ``category`` also
 # requires ``category_scopes`` (categories are scoped).
 REGISTRY_KINDS = ("area", "floor", "label", "category")
-
-# Blueprint domains this component will read a body for. Mirrors core's blueprint
-# domains; the WS schema gates on it so an out-of-range domain never reaches the
-# path jail. Kept next to the blueprint command it governs.
-BLUEPRINT_DOMAINS = ("automation", "script")
 
 # Advisory caps advertised in ``info.limits`` so no single WS frame balloons.
 MAX_RESULTS = 500
@@ -263,7 +319,7 @@ CALL_SERVICE_MAX_TIMEOUT = 60.0
 # Delay before ``server_entry_update``'s deferred ``async_update_entry`` fires, so
 # the WS ``{scheduled: True}`` response flushes to the calling (embedded) server
 # BEFORE the resulting entry reload tears that server's thread down. Mirrors the
-# server side's ``tools_dev._SELF_ACTION_FLUSH_DELAY_S`` (its legacy options-flow
+# server side's ``tools_dev.SELF_ACTION_FLUSH_DELAY_S`` (its legacy options-flow
 # self-restart uses the same headroom for the ingress/webhook hop).
 SERVER_ENTRY_UPDATE_FLUSH_DELAY_S = 1.0
 
@@ -282,12 +338,14 @@ SEARCH_TYPE_AUTOMATION = "automation"
 SEARCH_TYPE_SCRIPT = "script"
 SEARCH_TYPE_SCENE = "scene"
 SEARCH_TYPE_HELPER = "helper"
+SEARCH_TYPE_CONFIG_ENTRY = "config_entry"
 ALL_SEARCH_TYPES = [
     SEARCH_TYPE_ENTITY,
     SEARCH_TYPE_AUTOMATION,
     SEARCH_TYPE_SCRIPT,
     SEARCH_TYPE_SCENE,
     SEARCH_TYPE_HELPER,
+    SEARCH_TYPE_CONFIG_ENTRY,
 ]
 # raw_config surfaces reached via each domain's EntityComponent in hass.data.
 CONFIG_SEARCH_TYPES = (
@@ -316,7 +374,7 @@ FLOW_HELPER_DOMAINS = frozenset(FLOWS["helper"])
 # ``<type>/list`` handler sends. ``person/list`` also sends the YAML persons
 # and ``tag/list`` adds registry names, so those two are left OUT of
 # ``covered_types`` and the server lists them with ``person/list`` /
-# ``tag/list``. See :func:`_do_helpers_list`.
+# ``tag/list``. See :func:`do_helpers_list`.
 HELPERS_LIST_COLLECTION_DOMAINS = COLLECTION_HELPER_DOMAINS | frozenset({"zone"})
 
 # Every ``EntityComponent`` self-registers here (core's

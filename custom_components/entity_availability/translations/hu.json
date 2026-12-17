@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Az elérhetőség szempontjából nyomon követendő entitások. Ezek teljes körűen figyeltek, és minden KPI-ba és riasztásba beleszámítanak.",
-          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az összes KPI-ból (elérhetőség %, offline darabszám, MTBF, MTTR), és soha nem váltanak ki riasztást. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz."
+          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz."
         }
       },
       "combined": {
@@ -26,6 +26,19 @@
         "description": "Adja meg, hogyan kell besorolni az egyes csoportokat: Nincs belefoglalva, Belefoglalva a csoport saját beállításaival, vagy felülbírálva Kritikusra vagy Nem kritikusra.",
         "data": {
           "combined_name": "Összesített csoport neve"
+        }
+      },
+      "label_group": {
+        "title": "Címkecsoport létrehozása",
+        "description": "Minden címkével ellátott entitás figyelése. A tagság automatikusan frissül, amint entitásokhoz és eszközökhöz hozzáadja vagy eltávolítja a címkét.",
+        "data": {
+          "group_name": "Csoport neve",
+          "labels": "Figyelendő címkék",
+          "non_essential_label": "Nem kritikus címkék"
+        },
+        "data_description": {
+          "labels": "Minden entitás, amely e címkék valamelyikét viseli — közvetlenül vagy az eszközén keresztül — figyelve lesz. A csoport automatikusan újraértékelődik, amikor entitásokat és eszközöket ellát vagy megfoszt címkével.",
+          "non_essential_label": "Azok az entitások, amelyek e címkék bármelyikét viselik, nem kritikusként vannak felügyelve: megjelennek és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Fő címke nélkül is tagként hozzáadódnak. Hagyja üresen, ha minden tagot kritikusként szeretne kezelni."
         }
       },
       "monitoring": {
@@ -76,6 +89,7 @@
     "error": {
       "empty_group_name": "A csoport neve nem lehet üres.",
       "no_entities": "Legalább egy entitást ki kell választani.",
+      "no_labels": "Legalább egy címkét ki kell választani.",
       "duplicate_entities": "Ugyanaz az entitás nem szerepelhet mindkét listában. A mentés előtt távolítsa el az ismétlődéseket.",
       "not_enough_groups_selected": "Legalább két csoportot válasszon ki az összesítéshez.",
       "collapse_requires_device_names": "Az entitások eszközönkénti összevonásához engedélyezni kell az „Eszköznevek megjelenítése“ beállítást.",
@@ -94,6 +108,8 @@
         "data": {
           "entities": "Figyelendő entitások",
           "non_essential_entities": "Nem kritikus entitások",
+          "labels": "Figyelendő címkék",
+          "non_essential_label": "Nem kritikus címkék",
           "bad_states": "Offline állapotnak számító státuszok",
           "cooldown": "Várakozási idő (másodperc)",
           "staleness_threshold": "Elavultsági küszöb (perc, 0 = letiltva)",
@@ -107,7 +123,9 @@
         },
         "data_description": {
           "entities": "Az elérhetőség szempontjából nyomon követendő entitások. Ezek teljes körűen figyeltek, és minden KPI-ba és riasztásba beleszámítanak.",
-          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az összes KPI-ból (elérhetőség %, offline darabszám, MTBF, MTTR), és soha nem váltanak ki riasztást. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz.",
+          "non_essential_entities": "Olyan entitások, amelyek nem befolyásolják a csoport egészségi állapotát. Megjelennek a kártyán és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Olyan eszközökhöz használható, ahol az állásidő elfogadható — például TV, nyomtató, szezonális eszköz.",
+          "labels": "Minden entitás, amely e címkék valamelyikét viseli — közvetlenül vagy az eszközén keresztül — figyelve lesz. A csoport automatikusan újraértékelődik, amikor entitásokat és eszközöket ellát vagy megfoszt címkével.",
+          "non_essential_label": "Azok az entitások, amelyek e címkék bármelyikét viselik, nem kritikusként vannak felügyelve: megjelennek és beleszámítanak az összesítésekbe, de ki vannak zárva az elérhetőség %-ból, az offline darabszámból, az MTBF-ből, az MTTR-ből és a fő problémaszenzorokból (amelyeknek külön nem kritikus változatuk van). Az események ezeknél is létrejönnek ebben a csoportban; az összesített csoportok csak a kritikus entitásokat továbbítják. Fő címke nélkül is tagként hozzáadódnak. Hagyja üresen, ha minden tagot kritikusként szeretne kezelni.",
           "bad_states": "Azok az entitásállapotok, amelyek offline állapotot jeleznek (pl. unavailable, unknown).",
           "cooldown": "Mennyi ideig (másodpercben) kell egy entitásnak rossz állapotban maradnia, mielőtt offline-nak jelölik. Megakadályozza a hamis riasztásokat rövid kapcsolódási problémák esetén.",
           "staleness_threshold": "Ha egy entitás ennyi percig nem változtatott állapotot, elavultként jelöljük meg. 0 értékre állítva letiltható.",
@@ -145,7 +163,9 @@
       "collapse_requires_device_names": "Az entitások eszközönkénti összevonásához engedélyezni kell az „Eszköznevek megjelenítése“ beállítást.",
       "already_configured": "Már létezik ilyen nevű csoport.",
       "empty_group_name": "A csoport neve nem lehet üres.",
-      "not_enough_groups_selected": "Legalább két csoportot válasszon ki az összesítéshez."
+      "not_enough_groups_selected": "Legalább két csoportot válasszon ki az összesítéshez.",
+      "no_labels": "Legalább egy címkét ki kell választani.",
+      "no_entities": "Legalább egy entitást ki kell választani."
     },
     "abort": {
       "not_enough_groups": "Ennek az összesített csoportnak már nincs elegendő betöltött forráscsoport. Először adjon hozzá több csoportot."
@@ -284,7 +304,8 @@
     "entry_type": {
       "options": {
         "group": "Entitások figyelése",
-        "combined_group": "Csoportok összesítése"
+        "combined_group": "Csoportok összesítése",
+        "label_group": "Figyelés címke szerint"
       }
     },
     "combined_group_override": {

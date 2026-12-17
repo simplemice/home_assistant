@@ -65,7 +65,9 @@
           "sensor_containers": "컨테이너 센서",
           "sensor_environment": "환경 변수 센서",
           "sensor_filter": "필터 스위치",
+          "sensor_interface_lists": "인터페이스 목록 멤버 스위치",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 방화벽 스위치",
           "sensor_kidcontrol": "자녀 보호",
           "sensor_lte": "LTE / 5G 모뎀 센서",
           "sensor_mangle": "Mangle 스위치",
@@ -90,7 +92,9 @@
           "sensor_containers": "컨테이너당 센서와 스위치로 Docker 유사 컨테이너를 모니터링하고 시작/중지합니다.",
           "sensor_environment": "RouterOS 환경 변수에 대한 센서입니다.",
           "sensor_filter": "Filter 규칙당 스위치로 HA에서 방화벽 필터 규칙을 활성화/비활성화합니다. 경고: 필터 규칙당 하나의 엔티티가 생성됩니다.",
+          "sensor_interface_lists": "인터페이스 목록 멤버당 스위치로 HA에서 멤버를 활성화/비활성화합니다. 경고: 인터페이스 목록 멤버당 하나의 엔티티가 생성됩니다.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "IPv6 방화벽 규칙(filter, raw, NAT, mangle)당 스위치로 HA에서 규칙을 활성화/비활성화합니다. 경고: IPv6 방화벽 규칙당 하나의 엔티티가 생성됩니다.",
           "sensor_kidcontrol": "Kid Control 기기 프로필용 스위치(인터넷 접근 일시중지/재개)입니다.",
           "sensor_lte": "LTE 또는 5G 모뎀별 센서: 통신사, 접속 방식, 신호 수준(RSSI, RSRP, RSRQ, SINR, CQI), 대역. 폴링마다 모뎀당 한 번의 추가 조회가 발생하며, 모뎀이 없는 라우터에는 조회하지 않습니다.",
           "sensor_mangle": "Mangle 규칙당 스위치로 HA에서 패킷 마킹 규칙을 활성화/비활성화합니다. 경고: Mangle 규칙당 하나의 엔티티가 생성됩니다.",
@@ -187,7 +191,9 @@
           "sensor_containers": "컨테이너 센서",
           "sensor_environment": "환경 변수 센서",
           "sensor_filter": "필터 스위치",
+          "sensor_interface_lists": "인터페이스 목록 멤버 스위치",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 방화벽 스위치",
           "sensor_kidcontrol": "자녀 보호",
           "sensor_lte": "LTE / 5G 모뎀 센서",
           "sensor_mangle": "Mangle 스위치",
@@ -212,7 +218,9 @@
           "sensor_containers": "컨테이너당 센서와 스위치로 Docker 유사 컨테이너를 모니터링하고 시작/중지합니다.",
           "sensor_environment": "RouterOS 환경 변수에 대한 센서입니다.",
           "sensor_filter": "Filter 규칙당 스위치로 HA에서 방화벽 필터 규칙을 활성화/비활성화합니다. 경고: 필터 규칙당 하나의 엔티티가 생성됩니다.",
+          "sensor_interface_lists": "인터페이스 목록 멤버당 스위치로 HA에서 멤버를 활성화/비활성화합니다. 경고: 인터페이스 목록 멤버당 하나의 엔티티가 생성됩니다.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "IPv6 방화벽 규칙(filter, raw, NAT, mangle)당 스위치로 HA에서 규칙을 활성화/비활성화합니다. 경고: IPv6 방화벽 규칙당 하나의 엔티티가 생성됩니다.",
           "sensor_kidcontrol": "Kid Control 기기 프로필용 스위치(인터넷 접근 일시중지/재개)입니다.",
           "sensor_lte": "LTE 또는 5G 모뎀별 센서: 통신사, 접속 방식, 신호 수준(RSSI, RSRP, RSRQ, SINR, CQI), 대역. 폴링마다 모뎀당 한 번의 추가 조회가 발생하며, 모뎀이 없는 라우터에는 조회하지 않습니다.",
           "sensor_mangle": "Mangle 규칙당 스위치로 HA에서 패킷 마킹 규칙을 활성화/비활성화합니다. 경고: Mangle 규칙당 하나의 엔티티가 생성됩니다.",
@@ -249,6 +257,10 @@
       "title": "{host}에 대한 API 권한 부족",
       "description": "RouterOS 사용자 **{username}**이(가) 라우터 **{host}**에서 다음 권한이 없습니다: **{missing}**.\n\n일부 통합 기능이 작동하지 않습니다(스위치, 재시작 버튼, Kid Control 자동 설정). 이를 수정하려면 라우터의 사용자 그룹에 누락된 정책을 추가하세요:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "{host}에 구별할 수 없는 규칙이 있습니다",
+      "description": "라우터 **{host}**의 **{menus}**에 내용이 동일하거나 같은 코멘트를 가진 규칙이 있습니다. Home Assistant는 이 규칙들의 스위치를 규칙을 처음 발견한 순서에 따라 붙인 번호로만 구별할 수 있습니다.\n\n번호는 Home Assistant를 재시작해도 해당 규칙에 그대로 유지됩니다. 스위치가 다른 규칙을 제어하게 되는 것은 설정 초기화나 백업 복원 등으로 라우터에서 규칙이 다시 만들어진 경우, 또는 저장된 번호가 사라진 경우뿐입니다.\n\n라우터에서 이 규칙들 각각에 고유한 코멘트를 지정하세요. 그러면 스위치가 자기 규칙에 계속 연결되고 이 메시지는 사라집니다."
+    },
     "encoding_entity_ids": {
       "title": "엔터티 ID에 읽을 수 없는 텍스트가 남아 있습니다 ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host}이(가) {target} 변경을 거부했습니다. 라우터의 사유는 로그에 있습니다."

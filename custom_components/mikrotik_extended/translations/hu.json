@@ -65,7 +65,9 @@
           "sensor_containers": "Konténer szenzorok",
           "sensor_environment": "Környezeti változó szenzorok",
           "sensor_filter": "Szűrő kapcsolók",
+          "sensor_interface_lists": "Interfészlista-tagok kapcsolói",
           "sensor_interfaces": "Interfész entitások",
+          "sensor_ipv6_firewall": "IPv6 tűzfal kapcsolók",
           "sensor_kidcontrol": "Szülői felügyelet",
           "sensor_lte": "LTE / 5G modem szenzorok",
           "sensor_mangle": "Mangle kapcsolók",
@@ -90,7 +92,9 @@
           "sensor_containers": "Szenzor és kapcsoló konténerenként Docker-szerű konténerek monitorozásához és indításához/leállításához.",
           "sensor_environment": "Szenzorok RouterOS környezeti változókhoz.",
           "sensor_filter": "Kapcsoló szűrési szabályonként a tűzfal filter szabályok HA-ból való engedélyezéséhez/tiltásához. Figyelmeztetés: filter szabályonként egy entitást hoz létre.",
+          "sensor_interface_lists": "Kapcsoló interfészlista-tagonként a tag HA-ból való engedélyezéséhez/tiltásához. Figyelmeztetés: interfészlista-tagonként egy entitást hoz létre.",
           "sensor_interfaces": "Entitásokat hoz létre a hálózati interfészekhez (port kapcsolók, portfigyelők, forgalmi szenzorok, IP-címek). Kikapcsolva csak a központi eszköz marad, és a portonkénti lekérdezések is elmaradnak. A portfigyelő és a portforgalmi szenzorok csak bekapcsolt állapotban jönnek létre. Figyelmeztetés: kikapcsoláskor ezek az entitások és a hozzájuk tartozó port eszközök törlődnek, tehát az átnevezett port vagy a beállított terület nem áll vissza újbóli bekapcsoláskor.",
+          "sensor_ipv6_firewall": "Kapcsoló IPv6 tűzfalszabályonként (filter, raw, NAT és mangle) a szabály HA-ból való engedélyezéséhez/tiltásához. Figyelmeztetés: IPv6 tűzfalszabályonként egy entitást hoz létre.",
           "sensor_kidcontrol": "Kapcsolók Kid Control eszközprofilokhoz (internet hozzáférés szüneteltetése/folytatása).",
           "sensor_lte": "Szenzorok LTE vagy 5G modemenként: szolgáltató, hozzáférési technológia, jelszintek (RSSI, RSRP, RSRQ, SINR, CQI) és sávok. Modemenként egy plusz lekérdezés minden ciklusban; modem nélküli routert nem kérdez le.",
           "sensor_mangle": "Kapcsoló Mangle szabályonként a csomagjelölési szabályok HA-ból való kezeléséhez. Figyelmeztetés: Mangle szabályonként egy entitást hoz létre.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Konténer szenzorok",
           "sensor_environment": "Környezeti változó szenzorok",
           "sensor_filter": "Szűrő kapcsolók",
+          "sensor_interface_lists": "Interfészlista-tagok kapcsolói",
           "sensor_interfaces": "Interfész entitások",
+          "sensor_ipv6_firewall": "IPv6 tűzfal kapcsolók",
           "sensor_kidcontrol": "Szülői felügyelet",
           "sensor_lte": "LTE / 5G modem szenzorok",
           "sensor_mangle": "Mangle kapcsolók",
@@ -212,7 +218,9 @@
           "sensor_containers": "Szenzor és kapcsoló konténerenként Docker-szerű konténerek monitorozásához és indításához/leállításához.",
           "sensor_environment": "Szenzorok RouterOS környezeti változókhoz.",
           "sensor_filter": "Kapcsoló szűrési szabályonként a tűzfal filter szabályok HA-ból való engedélyezéséhez/tiltásához. Figyelmeztetés: filter szabályonként egy entitást hoz létre.",
+          "sensor_interface_lists": "Kapcsoló interfészlista-tagonként a tag HA-ból való engedélyezéséhez/tiltásához. Figyelmeztetés: interfészlista-tagonként egy entitást hoz létre.",
           "sensor_interfaces": "Entitásokat hoz létre a hálózati interfészekhez (port kapcsolók, portfigyelők, forgalmi szenzorok, IP-címek). Kikapcsolva csak a központi eszköz marad, és a portonkénti lekérdezések is elmaradnak. A portfigyelő és a portforgalmi szenzorok csak bekapcsolt állapotban jönnek létre. Figyelmeztetés: kikapcsoláskor ezek az entitások és a hozzájuk tartozó port eszközök törlődnek, tehát az átnevezett port vagy a beállított terület nem áll vissza újbóli bekapcsoláskor.",
+          "sensor_ipv6_firewall": "Kapcsoló IPv6 tűzfalszabályonként (filter, raw, NAT és mangle) a szabály HA-ból való engedélyezéséhez/tiltásához. Figyelmeztetés: IPv6 tűzfalszabályonként egy entitást hoz létre.",
           "sensor_kidcontrol": "Kapcsolók Kid Control eszközprofilokhoz (internet hozzáférés szüneteltetése/folytatása).",
           "sensor_lte": "Szenzorok LTE vagy 5G modemenként: szolgáltató, hozzáférési technológia, jelszintek (RSSI, RSRP, RSRQ, SINR, CQI) és sávok. Modemenként egy plusz lekérdezés minden ciklusban; modem nélküli routert nem kérdez le.",
           "sensor_mangle": "Kapcsoló Mangle szabályonként a csomagjelölési szabályok HA-ból való kezeléséhez. Figyelmeztetés: Mangle szabályonként egy entitást hoz létre.",
@@ -249,6 +257,10 @@
       "title": "Elégtelen API-jogosultságok: {host}",
       "description": "A(z) **{host}** routeren a(z) **{username}** RouterOS felhasználónak hiányzó jogosultságai vannak: **{missing}**.\n\nNéhány integrációs funkció nem fog működni (kapcsolók, újraindítás gomb, Kid Control automatikus beállítás). A javításhoz adj hozzá a hiányzó jogosultságokat a felhasználó csoportjához a routeren:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Megkülönböztethetetlen szabályok: {host}",
+      "description": "A(z) **{host}** routeren a(z) **{menus}** menüben olyan szabályok vannak, amelyek teljesen egyformák, vagy ugyanaz a megjegyzésük. A Home Assistant a kapcsolóikat csak egy sorszámmal tudja megkülönböztetni, amely azt a sorrendet követi, ahogy a szabályokat először látta.\n\nA sorszám a szabályánál marad, a Home Assistant újraindítása után is. Egy kapcsoló csak akkor kerülhet másik szabályra, ha a szabályokat a routeren újra létrehozzák, például a konfiguráció visszaállítása vagy egy mentés visszatöltése után, vagy ha az elmentett sorszámok elvesznek.\n\nAdj a routeren mindegyik ilyen szabálynak saját megjegyzést. A kapcsolók ezután a saját szabályuknál maradnak, és ez az üzenet eltűnik."
+    },
     "encoding_entity_ids": {
       "title": "Az entitásazonosítók olvashatatlan szöveget tartalmaznak ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "A(z) {host} címhez nem tartozik beállított router, semmi nem lett leállítva."
+    },
+    "no_router_matches": {
+      "message": "A(z) {host} címhez nem tartozik beállított router."
     },
     "write_refused": {
       "message": "A(z) {host} elutasította a módosítást: {target}. A router indoklása a naplóban van."

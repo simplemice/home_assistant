@@ -4,12 +4,26 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import lru_cache
 from typing import Any
 
-from .const import PROMPT_CACHING_MODELS, REASONING_MODELS, STRUCTURED_OUTPUTS_MODELS
+from .const import (
+    COMPOUND_MODELS,
+    DEFAULT_VISION_MODEL as DEFAULT_VISION_MODEL,
+    MODELS,
+    MUSE_VISION_MODEL,
+    PROMPT_CACHING_MODELS,
+    QWEN_VISION_MODEL,
+    REASONING_MODELS,
+    RETIRED_MODELS,
+    STRICT_STRUCTURED_OUTPUTS_MODELS,
+    STRUCTURED_OUTPUTS_MODELS,
+    STT_MODELS,
+    TEXT_MODELS,
+    VISION_MODELS,
+)
 from .feature_registry import GroqFeature
 
 
@@ -63,10 +77,34 @@ class GroqModel:
         }
 
 
-DEFAULT_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"
+def image_limit(model_id: str, default: int = 4) -> int:
+    """Return the model's documented per-request image limit."""
+    if model_id == QWEN_VISION_MODEL:
+        return 3
+    if model_id == MUSE_VISION_MODEL:
+        return 5
+    return default
+
+
+def supports_reasoning_effort(model_id: str, effort: object) -> bool:
+    """Match the selected reasoning model's effort modes, including UI defaults."""
+    if effort == "xhigh":
+        return model_id == MUSE_VISION_MODEL
+    if effort in ("none", "default"):
+        return model_id in (QWEN_VISION_MODEL, "qwen/qwen3-32b")
+    return effort in (None, "", "low", "medium", "high")
+
+
+def supports_strict_outputs(model_id: str) -> bool:
+    """Return whether Groq documents strict JSON Schema decoding."""
+    return model_id in STRICT_STRUCTURED_OUTPUTS_MODELS
+
+
 DEFAULT_STRUCTURED_MODEL = "openai/gpt-oss-20b"
 
-CAPABILITY_METADATA_KEYS = frozenset(
+METADATA_SUPPORT_FLAGS = ("supported", "available", "enabled", "active")
+# Accept both snake_case and camelCase collections such as supportedFeatures.
+_CAPABILITY_FIELDS = frozenset(
     {
         "capabilities",
         "capability",
@@ -74,23 +112,53 @@ CAPABILITY_METADATA_KEYS = frozenset(
         "endpoint",
         "features",
         "feature",
-        "modalities",
-        "modality",
-        "supportedcapabilities",
-        "supported_capabilities",
-        "supportedinputs",
-        "supported_inputs",
         "tasks",
         "task",
     }
 )
+CAPABILITY_METADATA_KEYS = _CAPABILITY_FIELDS | {
+    f"{flag}{separator}{field}"
+    for field in _CAPABILITY_FIELDS
+    for flag in METADATA_SUPPORT_FLAGS
+    for separator in ("", "_")
+}
+# Only machine-readable fields describe capabilities. A description or
+# example may mention other tasks without advertising them.
+CAPABILITY_DESCRIPTOR_KEYS = CAPABILITY_METADATA_KEYS | {
+    *METADATA_SUPPORT_FLAGS,
+    "id",
+    "name",
+    "type",
+    "key",
+    "value",
+    "values",
+}
+DESCRIPTIVE_METADATA_KEYS = frozenset(
+    {
+        "description",
+        "descriptions",
+        "summary",
+        "example",
+        "examples",
+        "documentation",
+        "title",
+        "display_name",
+        "displayname",
+        "notes",
+    }
+)
+GENERIC_MODALITY_KEYS = frozenset({"modality", "modalities"})
 INPUT_CAPABILITY_METADATA_KEYS = frozenset(
     {
+        *GENERIC_MODALITY_KEYS,
         "inputmodalities",
+        "inputmodality",
         "input_modality",
         "input_modalities",
+        "input",
         "inputs",
         "inputtypes",
+        "inputtype",
         "input_type",
         "input_types",
         "supportedinputs",
@@ -100,15 +168,21 @@ INPUT_CAPABILITY_METADATA_KEYS = frozenset(
 OUTPUT_CAPABILITY_METADATA_KEYS = frozenset(
     {
         "outputmodalities",
+        "outputmodality",
         "output_modality",
         "output_modalities",
+        "output",
         "outputs",
         "outputtypes",
+        "outputtype",
         "output_type",
         "output_types",
         "supportedoutputs",
         "supported_outputs",
     }
+)
+MODALITY_METADATA_KEYS = (
+    OUTPUT_CAPABILITY_METADATA_KEYS | INPUT_CAPABILITY_METADATA_KEYS
 )
 CAPABILITY_ALIASES: dict[str, GroqCapability] = {
     "audio_transcription": GroqCapability.SPEECH_TO_TEXT,
@@ -141,6 +215,21 @@ CAPABILITY_ALIASES: dict[str, GroqCapability] = {
     "tts": GroqCapability.TEXT_TO_SPEECH,
     "vision": GroqCapability.VISION,
 }
+# Consume the longest complete alias before falling back to one word.
+# Normalize separators first so composite labels and lists agree.
+_CAPABILITY_WORDS = re.compile(
+    r"(?:^|_)("
+    + "|".join(sorted(CAPABILITY_ALIASES, key=len, reverse=True))
+    + r"|[^_]+)(?=_|$)"
+)
+# Speech is an input data type for transcription, not evidence of synthesis.
+INPUT_CAPABILITY_ALIASES = {
+    key: value for key, value in CAPABILITY_ALIASES.items() if key != "speech"
+}
+# Within a named task, both text and speech describe the data it handles.
+TASK_CAPABILITY_ALIASES = {
+    key: value for key, value in INPUT_CAPABILITY_ALIASES.items() if key != "text"
+}
 VISION_MODEL_MARKERS = frozenset(
     {
         "image",
@@ -150,7 +239,17 @@ VISION_MODEL_MARKERS = frozenset(
         "vl",
     }
 )
-VISION_MODEL_PREFIXES = ("qwen/qwen3.6-",)
+VISION_MODEL_PREFIXES = ("qwen/qwen3.6-", "qwen/qwen3.8-")
+
+_MULTIMODAL_CAPABILITIES = frozenset(
+    {
+        GroqCapability.TEXT_GENERATION,
+        GroqCapability.REASONING,
+        GroqCapability.VISION,
+        GroqCapability.STRUCTURED_OUTPUTS,
+        GroqCapability.TOOL_CALLING,
+    }
+)
 
 BUILT_IN_MODELS: dict[str, GroqModel] = {
     "llama-3.1-8b-instant": GroqModel(
@@ -212,8 +311,22 @@ BUILT_IN_MODELS: dict[str, GroqModel] = {
                 GroqCapability.TEXT_GENERATION,
                 GroqCapability.REASONING,
                 GroqCapability.PROMPT_CACHING,
+                GroqCapability.STRUCTURED_OUTPUTS,
+                GroqCapability.TOOL_CALLING,
             }
         ),
+    ),
+    QWEN_VISION_MODEL: GroqModel(
+        model_id=QWEN_VISION_MODEL,
+        context_window=131072,
+        max_completion_tokens=16384,
+        capabilities=_MULTIMODAL_CAPABILITIES,
+    ),
+    MUSE_VISION_MODEL: GroqModel(
+        model_id=MUSE_VISION_MODEL,
+        context_window=131072,
+        max_completion_tokens=131072,
+        capabilities=_MULTIMODAL_CAPABILITIES,
     ),
     "qwen/qwen3-32b": GroqModel(
         model_id="qwen/qwen3-32b",
@@ -326,22 +439,15 @@ def _normalized_capability_token(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", value.lower()).strip("_")
 
 
-def _capability_from_token(value: str) -> GroqCapability | None:
-    """Return a capability represented by an API metadata token."""
-    token = _normalized_capability_token(value)
-    if capability := CAPABILITY_ALIASES.get(token):
-        return capability
-    if "image" in token or "vision" in token:
-        return GroqCapability.VISION
-    return None
+def _capability_tokens(label: str) -> list[str]:
+    """Split a provider label while keeping compound aliases intact."""
+    return _CAPABILITY_WORDS.findall(_normalized_capability_token(label))
 
 
-def _capability_from_metadata_key(value: str) -> GroqCapability | None:
-    """Return a capability represented by an API metadata object key."""
-    token = _normalized_capability_token(value)
-    if capability := CAPABILITY_ALIASES.get(token):
-        return capability
-    return None
+def _is_alias_list(label: str, aliases: dict[str, GroqCapability]) -> bool:
+    """Require the whole label to name capabilities, excluding incidental prose."""
+    tokens = _capability_tokens(label)
+    return bool(tokens) and all(token in aliases for token in tokens)
 
 
 def _metadata_value_is_enabled(value: Any) -> bool:
@@ -356,7 +462,7 @@ def _metadata_value_is_enabled(value: Any) -> bool:
             "unsupported",
         }
     if isinstance(value, dict):
-        for key in ("supported", "available", "enabled", "active"):
+        for key in METADATA_SUPPORT_FLAGS:
             if key in value:
                 return _metadata_value_is_enabled(value[key])
         return any(_metadata_value_is_enabled(item) for item in value.values())
@@ -365,26 +471,51 @@ def _metadata_value_is_enabled(value: Any) -> bool:
     return bool(value)
 
 
+def _modality_capabilities(key: str, value: Any) -> set[GroqCapability]:
+    """A text input or output describes data, not a chat endpoint."""
+    capabilities = _capabilities_from_metadata_value(value, modality=key)
+    if key in OUTPUT_CAPABILITY_METADATA_KEYS:
+        # Filter after recursion so even nested output descriptors are covered.
+        capabilities.discard(GroqCapability.VISION)
+    capabilities.discard(GroqCapability.TEXT_GENERATION)
+    return capabilities
+
+
 def _capabilities_from_metadata_value(
-    value: Any,
-    *,
-    allow_vision: bool = True,
+    value: Any, *, modality: str | None = None, within_task: bool = False
 ) -> set[GroqCapability]:
     """Return capabilities parsed from a model metadata value."""
+    if isinstance(value, dict):
+        # Read task identities before their sibling type descriptors,
+        # regardless of the order of fields in the provider response.
+        if not _metadata_value_is_enabled(value):
+            return set()
+        within_task = within_task or any(
+            _is_alias_list(label, TASK_CAPABILITY_ALIASES)
+            for field, label in value.items()
+            if isinstance(label, str)
+            and _normalized_capability_token(str(field)) in CAPABILITY_DESCRIPTOR_KEYS
+        )
+    if within_task:
+        aliases = TASK_CAPABILITY_ALIASES
+    elif modality in INPUT_CAPABILITY_METADATA_KEYS:
+        aliases = INPUT_CAPABILITY_ALIASES
+    else:
+        aliases = CAPABILITY_ALIASES
     capabilities: set[GroqCapability] = set()
     if isinstance(value, str):
-        capability = _capability_from_token(value)
-        if capability and (allow_vision or capability != GroqCapability.VISION):
-            capabilities.add(capability)
-        for token in re.split(r"[^a-zA-Z0-9]+", value):
-            capability = _capability_from_token(token)
-            if capability and (allow_vision or capability != GroqCapability.VISION):
+        for token in _capability_tokens(value):
+            if capability := aliases.get(token):
                 capabilities.add(capability)
+            elif "vision" in token or "image" in token:
+                capabilities.add(GroqCapability.VISION)
         return capabilities
     if isinstance(value, list | tuple | set):
         for item in value:
             capabilities.update(
-                _capabilities_from_metadata_value(item, allow_vision=allow_vision)
+                _capabilities_from_metadata_value(
+                    item, modality=modality, within_task=within_task
+                )
             )
         return capabilities
     if isinstance(value, dict):
@@ -392,30 +523,38 @@ def _capabilities_from_metadata_value(
             if not _metadata_value_is_enabled(item):
                 continue
             token = _normalized_capability_token(str(key))
-            if token in OUTPUT_CAPABILITY_METADATA_KEYS:
-                capabilities.update(
-                    _capabilities_from_metadata_value(item, allow_vision=False)
-                )
+            if token in MODALITY_METADATA_KEYS:
+                # Generic descriptors inherit the enclosing input/output direction.
+                if modality and token in GENERIC_MODALITY_KEYS:
+                    token = modality
+                capabilities.update(_modality_capabilities(token, item))
                 continue
-            if token in INPUT_CAPABILITY_METADATA_KEYS:
-                capabilities.update(_capabilities_from_metadata_value(item))
-                continue
-            key_capability = _capability_from_metadata_key(str(key))
-            if key_capability and (
-                allow_vision or key_capability != GroqCapability.VISION
-            ):
+            if key_capability := aliases.get(token):
                 capabilities.add(key_capability)
-            if item is True:
+                # Preserve explicit subfeatures but treat bare speech and
+                # text as data types throughout the task's descriptors.
                 capabilities.update(
                     _capabilities_from_metadata_value(
-                        str(key),
-                        allow_vision=allow_vision,
+                        item, modality=modality, within_task=True
                     )
                 )
-                continue
-            capabilities.update(
-                _capabilities_from_metadata_value(item, allow_vision=allow_vision)
-            )
+            elif token not in DESCRIPTIVE_METADATA_KEYS and (
+                item is True
+                or token in CAPABILITY_DESCRIPTOR_KEYS
+                or isinstance(item, dict | list | tuple | set)
+                or isinstance(item, str)
+                and _is_alias_list(item, aliases)
+            ):
+                # Providers group flags and lists under arbitrary labels.
+                # Retain the enclosing direction through every such group.
+                capabilities.update(
+                    _capabilities_from_metadata_value(
+                        str(key) if item is True else item,
+                        modality=modality,
+                        within_task=within_task
+                        and token not in CAPABILITY_METADATA_KEYS,
+                    )
+                )
         return capabilities
     return capabilities
 
@@ -425,11 +564,9 @@ def capabilities_from_api_metadata(data: dict[str, Any]) -> frozenset[GroqCapabi
     capabilities: set[GroqCapability] = set()
     for key, value in data.items():
         token = _normalized_capability_token(key)
-        if token in OUTPUT_CAPABILITY_METADATA_KEYS:
-            capabilities.update(
-                _capabilities_from_metadata_value(value, allow_vision=False)
-            )
-        elif token in CAPABILITY_METADATA_KEYS | INPUT_CAPABILITY_METADATA_KEYS:
+        if token in MODALITY_METADATA_KEYS:
+            capabilities.update(_modality_capabilities(token, value))
+        elif token in CAPABILITY_METADATA_KEYS:
             capabilities.update(_capabilities_from_metadata_value(value))
     return frozenset(capabilities)
 
@@ -470,7 +607,7 @@ def infer_capabilities(model_id: str) -> frozenset[GroqCapability]:
         capabilities.add(GroqCapability.SPEECH_TO_TEXT)
     elif "orpheus" in model:
         capabilities.add(GroqCapability.TEXT_TO_SPEECH)
-    elif model.endswith("-tts") or "tts" in model:
+    elif "tts" in model or "prompt-guard" in model:
         return frozenset()
     else:
         capabilities.add(GroqCapability.TEXT_GENERATION)
@@ -488,11 +625,25 @@ def infer_capabilities(model_id: str) -> frozenset[GroqCapability]:
     return frozenset(capabilities)
 
 
-def model_from_api(data: dict[str, Any]) -> GroqModel:
+def model_from_api(
+    data: dict[str, Any], *, catalogue_row: dict[str, Any] | None = None
+) -> GroqModel:
     """Build GroqModel metadata from the OpenAI-compatible /models response."""
     model_id = str(data.get("id") or data.get("name") or "")
     built_in = BUILT_IN_MODELS.get(model_id)
-    capabilities = infer_capabilities(model_id) | capabilities_from_api_metadata(data)
+    # Either endpoint can be sparse. Combine explicit evidence before
+    # inferring defaults so a limits-only row cannot restore a chat guess.
+    advertised = capabilities_from_api_metadata(data)
+    if catalogue_row:
+        advertised |= capabilities_from_api_metadata(catalogue_row)
+    inferred = infer_capabilities(model_id)
+    if built_in is None and advertised & {
+        GroqCapability.SPEECH_TO_TEXT,
+        GroqCapability.TEXT_TO_SPEECH,
+    }:
+        # For unfamiliar speech model IDs, discard the default chat guess.
+        inferred = inferred.difference({GroqCapability.TEXT_GENERATION})
+    capabilities = inferred | advertised
     return GroqModel(
         model_id=model_id,
         active=bool(data.get("active", True)),
@@ -519,19 +670,52 @@ class GroqModelRegistry:
         include_built_ins: bool = True,
     ) -> None:
         self._allow_missing_inference = include_built_ins
-        self._models = dict(BUILT_IN_MODELS) if include_built_ins else {}
+        self._models: dict[str, GroqModel] = {}
+        if include_built_ins:
+            self.update(
+                BUILT_IN_MODELS[key]
+                for key in (*TEXT_MODELS, *VISION_MODELS, *STT_MODELS, *MODELS)
+            )
         if models:
             self.update(models)
+
+    @property
+    def is_discovered(self) -> bool:
+        """Return whether the registry reflects a successful account lookup."""
+        return not self._allow_missing_inference
 
     @property
     def models(self) -> dict[str, GroqModel]:
         """Return registered models by id."""
         return self._models
 
+    def preserve_selection(
+        self, model_id: str, feature: GroqFeature, saved: set[GroqCapability]
+    ) -> None:
+        """Keep an existing service selectable when discovery metadata is offline."""
+        model = model_from_api({"id": model_id})
+        capabilities = model.capabilities | FEATURE_CAPABILITIES[feature] | saved
+        self.update([replace(model, capabilities=capabilities)])
+
+    def replace_discovered(self, models: Iterable[GroqModel]) -> None:
+        """Refresh the catalogue shared by actions and already loaded entities."""
+        discovered = GroqModelRegistry(models, include_built_ins=False)
+        self._models = discovered.models
+        self._allow_missing_inference = False
+
+    def is_retired(self, model_id: str) -> bool:
+        """Respect enterprise access and ignore failed discovery."""
+        listed = self.get(model_id)
+        return (
+            self.is_discovered
+            and model_id in RETIRED_MODELS
+            and (listed is None or not listed.active)
+        )
+
     def update(self, models: Iterable[GroqModel]) -> None:
         """Merge discovered models into the registry."""
         for model in models:
-            if model.model_id:
+            if model.model_id and model.model_id not in COMPOUND_MODELS:
                 self._models[model.model_id] = model
 
     def get(self, model_id: str) -> GroqModel | None:

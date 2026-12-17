@@ -11,9 +11,11 @@ from typing import Any
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from .const import DOMAIN
 from .entity import MikrotikEntity, async_add_entities, raise_no_write_access, raise_write_failed
 from .helper import format_attribute
 from .switch_types import (
@@ -66,6 +68,7 @@ async def async_setup_entry(
         "MikrotikRoutingRulesSwitch": MikrotikRoutingRulesSwitch,
         "MikrotikFilterSwitch": MikrotikFilterSwitch,
         "MikrotikRawSwitch": MikrotikRawSwitch,
+        "MikrotikInterfaceListMemberSwitch": MikrotikInterfaceListMemberSwitch,
         "MikrotikQueueSwitch": MikrotikQueueSwitch,
         "MikrotikKidcontrolPauseSwitch": MikrotikKidcontrolPauseSwitch,
         "MikrotikWireguardPeerSwitch": MikrotikWireguardPeerSwitch,
@@ -101,13 +104,28 @@ class MikrotikSwitch(MikrotikEntity, SwitchEntity, RestoreEntity):
         """Required abstract method."""
         pass
 
+    def _refuse_when_gone(self, target: str) -> None:
+        """Send nothing for a row the router no longer has.
+
+        The RouterOS id the entity last saw may by now belong to another
+        rule, peer or member, and a write would change that one.
+        """
+        if self._row_is_gone():
+            raise HomeAssistantError(
+                translation_domain=DOMAIN,
+                translation_key="write_failed",
+                translation_placeholders={"host": self.coordinator.host, "target": target},
+            )
+
     async def _write(self, path, param, value, mod_param, mod_value) -> None:
         """Change one value on the router; a refusal is an error the user sees."""
+        self._refuse_when_gone(self._target(path))
         if not await self.hass.async_add_executor_job(self.coordinator.set_value, path, param, value, mod_param, mod_value):
             raise_write_failed(self.coordinator, self._target(path))
 
     async def _run(self, path, command, param, value) -> None:
         """Run one command on the router; a refusal is an error the user sees."""
+        self._refuse_when_gone(self._target(path, command))
         if not await self.hass.async_add_executor_job(self.coordinator.execute, path, command, param, value):
             raise_write_failed(self.coordinator, self._target(path, command))
 
@@ -363,6 +381,20 @@ class MikrotikFilterSwitch(MikrotikSwitch):
         mod_param = self.entity_description.data_switch_parameter
         await self._write(path, param, value, mod_param, True)
         await self.coordinator.async_refresh()
+
+
+# ---------------------------
+#   MikrotikInterfaceListMemberSwitch
+# ---------------------------
+class MikrotikInterfaceListMemberSwitch(MikrotikFilterSwitch):
+    """Representation of an interface list member switch.
+
+    Toggled like a Filter rule, by its RouterOS id. The entity is bound to
+    one list and interface pair. Once that member is gone from the router
+    the id the entity last saw may belong to another member, so the switch
+    goes unavailable, writes nothing and is then removed, like every entity
+    whose row has left the router.
+    """
 
 
 # ---------------------------

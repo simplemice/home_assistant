@@ -2,20 +2,28 @@
 
 from __future__ import annotations
 
-import json
+import math
 import re
+from collections.abc import Collection, Iterable
 from dataclasses import fields
 from typing import Any, TypedDict
 
 import probatio
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import selector
 
 from .api import (
     RESERVED_CHAT_BODY_OPTIONS,
     StructuredGenerationRequest,
     TextGenerationRequest,
+    VisionRequest,
     build_structured_generation_payload,
     build_text_generation_payload,
+    build_vision_payload,
+    validate_chat_format,
+    vision_messages,
 )
+from .attachments import image_count
 from .compound_tools import (
     compound_builtin_tools_are_valid,
     compound_builtin_tools_request_value,
@@ -47,12 +55,15 @@ from .const import (
     DEFAULT_PROTECT_FREE_TIER,
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_TEXT_MODEL,
-    FEATURE_TEXT_GENERATION,
+    QWEN_VISION_MODEL,
+    RESETTABLE_TEXT_OPTIONS,
     UNIQUE_ID,
 )
+from .errors import translated_error, translated_service_error
 from .feature_registry import GroqFeature
+from .json_utils import compact_json_utf8_size, large_json_structure
 from .model_registry import GroqCapability, GroqModelRegistry
-from .subentries import service_data_for_type
+from .structured import invalid_response_format, requests_structured_output
 from .types import GroqConfigEntry
 
 _SCHEMA_NAME_RE = re.compile(r"[^a-zA-Z0-9_-]+")
@@ -64,7 +75,15 @@ _REQUEST_BODY_REASONING_KEYS = frozenset(
         "include_reasoning",
     }
 )
-_STRUCTURED_RESPONSE_FORMAT_TYPES = frozenset({"json_object", "json_schema"})
+_DEDICATED_BODY_OPTIONS = frozenset(
+    {
+        *RESETTABLE_TEXT_OPTIONS,
+        CONF_SERVICE_TIER,
+        CONF_REASONING_EFFORT,
+        CONF_REASONING_FORMAT,
+        CONF_INCLUDE_REASONING,
+    }
+)
 _MISSING = object()
 
 
@@ -85,6 +104,23 @@ class GenerationOptions(TypedDict):
     browser_search: bool
 
 
+def coerce_completion_tokens(value: Any) -> int | None:
+    """Parse a completion limit from a dedicated or passthrough option."""
+    try:
+        return int(value) if value is not None else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def effective_body_key(body: dict[str, Any] | None, option: str) -> str | None:
+    """Return the first non-null raw field that overrides the dedicated option."""
+    if body:
+        for key in body_keys_for_option(option):
+            if body.get(key) is not None:
+                return key
+    return None
+
+
 def generation_options(
     values: dict[str, Any],
     *,
@@ -92,9 +128,16 @@ def generation_options(
     extra_body: dict[str, Any] | None,
 ) -> GenerationOptions:
     """Resolve outgoing options once after caller/service/account precedence."""
+    max_tokens = values.get(CONF_MAX_TOKENS)
+    if extra_body and (token_key := effective_body_key(extra_body, CONF_MAX_TOKENS)):
+        max_tokens = None
+        extra_body = dict(extra_body)
+        for key in body_keys_for_option(CONF_MAX_TOKENS):
+            if key != token_key:
+                extra_body.pop(key, None)
     return {
         "temperature": values.get(CONF_TEMPERATURE),
-        "max_tokens": values.get(CONF_MAX_TOKENS),
+        "max_tokens": max_tokens,
         "top_p": values.get(CONF_TOP_P),
         "stop": values.get(CONF_STOP),
         "seed": values.get(CONF_SEED),
@@ -108,21 +151,40 @@ def generation_options(
     }
 
 
+def service_sampling_options(
+    config_entry: GroqConfigEntry,
+    service_data: dict[str, Any],
+    body: dict[str, Any] | None,
+    model_registry: GroqModelRegistry | None = None,
+    *,
+    overrides: Collection[str] = (),
+) -> dict[str, Any]:
+    """Parse only defaults that survive raw body and explicit action overrides."""
+    service_data = dict(service_data)
+    for key in RESETTABLE_TEXT_OPTIONS:
+        if key in overrides or effective_body_key(body, key) is not None:
+            service_data[key] = None
+    return {
+        CONF_TEMPERATURE: service_temperature(config_entry, service_data),
+        CONF_MAX_TOKENS: service_max_tokens(config_entry, service_data, model_registry),
+        CONF_TOP_P: service_top_p(config_entry, service_data),
+        CONF_STOP: service_stop(config_entry, service_data),
+        CONF_SEED: service_seed(config_entry, service_data),
+    }
+
+
 def service_generation_options(
     config_entry: GroqConfigEntry,
     service_data: dict[str, Any],
     model_registry: GroqModelRegistry,
 ) -> GenerationOptions:
     """Resolve configured entity options with their established normalization."""
+    body = service_request_body_options(config_entry, service_data, model_registry)
     values = {
         "browser_search": entry_value(
             config_entry, service_data, "browser_search", False
         ),
-        CONF_TEMPERATURE: service_temperature(config_entry, service_data),
-        CONF_MAX_TOKENS: service_max_tokens(config_entry, service_data, model_registry),
-        CONF_TOP_P: service_top_p(config_entry, service_data),
-        CONF_STOP: service_stop(config_entry, service_data),
-        CONF_SEED: service_seed(config_entry, service_data),
+        **service_sampling_options(config_entry, service_data, body, model_registry),
         CONF_SERVICE_TIER: service_service_tier(config_entry, service_data),
         CONF_REASONING_EFFORT: service_reasoning_effort(config_entry, service_data),
         CONF_REASONING_FORMAT: service_reasoning_format(config_entry, service_data),
@@ -133,9 +195,7 @@ def service_generation_options(
         compound_tools=service_compound_builtin_tools(
             config_entry, service_data, model_registry
         ),
-        extra_body=service_request_body_options(
-            config_entry, service_data, model_registry
-        ),
+        extra_body=body,
     )
 
 
@@ -147,8 +207,13 @@ def structured_generation_request(
     strict: bool,
 ) -> StructuredGenerationRequest:
     """Extend a text request without duplicating fields or copying image data."""
+    options = {
+        item.name: getattr(request, item.name) for item in fields(TextGenerationRequest)
+    }
+    if isinstance(request, VisionRequest):
+        options["messages"] = vision_messages(request)
     return StructuredGenerationRequest(
-        **{item.name: getattr(request, item.name) for item in fields(request)},
+        **options,
         schema=schema,
         schema_name=schema_name,
         strict=strict,
@@ -165,11 +230,6 @@ def entry_value(
     if key in service_data:
         return service_data[key]
     return config_entry.options.get(key, config_entry.data.get(key, default))
-
-
-def text_generation_service_data(config_entry: GroqConfigEntry) -> list[dict[str, Any]]:
-    """Return configured text generation service subentries."""
-    return service_data_for_type(config_entry, FEATURE_TEXT_GENERATION)
 
 
 def service_name(config_entry: GroqConfigEntry, service_data: dict[str, Any]) -> str:
@@ -205,15 +265,32 @@ def service_system_prompt(
     )
 
 
+def _sampling_number[Number: (int, float)](
+    key: str, value: Any, convert: type[Number]
+) -> Number:
+    """Name the invalid saved field without disclosing its contents."""
+    try:
+        result = convert(value)
+        if isinstance(result, float) and not math.isfinite(result):
+            raise ValueError
+        return result
+    except (TypeError, ValueError, OverflowError):
+        raise translated_service_error(
+            f"Correct or reset the saved Groq option {key}.",
+            "invalid_sampling_option",
+            option=key,
+        ) from None
+
+
 def service_temperature(
     config_entry: GroqConfigEntry,
     service_data: dict[str, Any],
 ) -> float | None:
     """Return the configured text generation temperature."""
     value = entry_value(config_entry, service_data, CONF_TEMPERATURE)
-    if value is None:
+    if value in (None, ""):
         return None
-    return float(value)
+    return _sampling_number(CONF_TEMPERATURE, value, float)
 
 
 def service_max_tokens(
@@ -225,7 +302,7 @@ def service_max_tokens(
     value = entry_value(config_entry, service_data, CONF_MAX_TOKENS)
     if value in (None, ""):
         return None
-    max_tokens = int(value)
+    max_tokens = _sampling_number(CONF_MAX_TOKENS, value, int)
     if model_registry is not None:
         limit = model_registry.completion_token_limit(
             service_model(config_entry, service_data)
@@ -243,14 +320,14 @@ def service_top_p(
     value = entry_value(config_entry, service_data, CONF_TOP_P)
     if value in (None, ""):
         return None
-    return float(value)
+    return _sampling_number(CONF_TOP_P, value, float)
 
 
 def service_stop(
     config_entry: GroqConfigEntry,
     service_data: dict[str, Any],
 ) -> str | list[str] | None:
-    """Return configured stop sequence data."""
+    """Resolve saved stops using the same precedence as the final payload."""
     value = entry_value(config_entry, service_data, CONF_STOP)
     if not value:
         return None
@@ -270,7 +347,7 @@ def service_seed(
     value = entry_value(config_entry, service_data, CONF_SEED)
     if value in (None, ""):
         return None
-    return int(value)
+    return _sampling_number(CONF_SEED, value, int)
 
 
 def service_service_tier(
@@ -412,16 +489,65 @@ def service_protect_free_tier(
     return bool(service_data.get(CONF_PROTECT_FREE_TIER, DEFAULT_PROTECT_FREE_TIER))
 
 
+def body_keys_for_option(key: str) -> tuple[str, ...]:
+    """Return the Groq request keys for a saved option, highest priority first."""
+    return ("max_completion_tokens", key) if key == CONF_MAX_TOKENS else (key,)
+
+
+def without_overridden_options(
+    body: dict[str, Any], overrides: Iterable[str]
+) -> dict[str, Any]:
+    """Remove reset or explicitly overridden fields from a saved body copy."""
+    options = dict(body)
+    for key in overrides:
+        for field in body_keys_for_option(key):
+            options.pop(field, None)
+    return options
+
+
+def resolve_request_body(
+    values: dict[str, Any], inherited: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Apply a replacement body or omit inherited fields explicitly overridden."""
+    if CONF_REQUEST_BODY_OPTIONS in values:
+        return (
+            dict(body)
+            if (body := values[CONF_REQUEST_BODY_OPTIONS]) is not None
+            else None
+        )
+    if not inherited:
+        return None
+    return without_overridden_options(
+        inherited, values.keys() & _DEDICATED_BODY_OPTIONS
+    )
+
+
+def clamp_token_options(
+    options: dict[str, Any], keys: Iterable[str], limit: int, *, sanitize: bool
+) -> None:
+    """Normalize form fields, but preserve raw pass-through values at runtime."""
+    for key in keys:
+        if options.get(key) in (None, ""):
+            continue
+        requested = coerce_completion_tokens(options[key])
+        if requested is None:
+            if sanitize:
+                options.pop(key)
+        elif sanitize or requested > limit:
+            options[key] = min(requested, limit)
+
+
 def service_request_body_options(
     config_entry: GroqConfigEntry,
     service_data: dict[str, Any],
     model_registry: GroqModelRegistry | None = None,
 ) -> dict[str, Any] | None:
     """Return advanced passthrough chat completion body options."""
-    value = entry_value(config_entry, service_data, CONF_REQUEST_BODY_OPTIONS)
-    if not value:
+    options = resolve_request_body(
+        service_data, entry_value(config_entry, service_data, CONF_REQUEST_BODY_OPTIONS)
+    )
+    if not options:
         return None
-    options = dict(value)
     if model_registry is None:
         return options
     limit = model_registry.completion_token_limit(
@@ -429,37 +555,23 @@ def service_request_body_options(
     )
     if limit is None:
         return options
-    for key in ("max_completion_tokens", "max_tokens"):
-        if options.get(key) in (None, ""):
-            continue
-        try:
-            requested = int(options[key])
-        except (TypeError, ValueError):
-            continue
-        if requested > limit:
-            options[key] = limit
+    clamp_token_options(
+        options, body_keys_for_option(CONF_MAX_TOKENS), limit, sanitize=False
+    )
     return options
 
 
-def _completion_token_requests(request: TextGenerationRequest) -> list[int]:
-    """Return completion-token ceilings requested on a generation request."""
+def completion_token_requests(request: TextGenerationRequest) -> list[int]:
+    """Return the ceilings used for context and model limit checks."""
     values: list[Any] = [request.max_tokens]
     if isinstance(request.extra_body, dict):
-        values.extend(
-            (
-                request.extra_body.get("max_completion_tokens"),
-                request.extra_body.get("max_tokens"),
-            )
-        )
-    tokens: list[int] = []
-    for value in values:
-        if value in (None, ""):
-            continue
-        try:
-            tokens.append(int(value))
-        except (TypeError, ValueError):
-            continue
-    return tokens
+        for key in body_keys_for_option(CONF_MAX_TOKENS):
+            values.append(request.extra_body.get(key))
+    return [
+        tokens
+        for value in values
+        if (tokens := coerce_completion_tokens(value)) is not None
+    ]
 
 
 def _request_body_requests_reasoning(extra_body: dict[str, Any]) -> bool:
@@ -468,20 +580,6 @@ def _request_body_requests_reasoning(extra_body: dict[str, Any]) -> bool:
         extra_body.get(key) not in (None, "", False)
         for key in _REQUEST_BODY_REASONING_KEYS
     )
-
-
-def _request_body_requests_structured_outputs(extra_body: dict[str, Any]) -> bool:
-    """Return whether advanced body options request structured output features."""
-    if "response_format" not in extra_body:
-        return False
-    response_format = extra_body.get("response_format")
-    if response_format in (None, ""):
-        return False
-    if isinstance(response_format, dict):
-        response_type = response_format.get("type")
-    else:
-        response_type = response_format
-    return response_type in _STRUCTURED_RESPONSE_FORMAT_TYPES
 
 
 def request_body_options_validation_error(
@@ -500,15 +598,37 @@ def request_body_options_validation_error(
             return "unsupported_compound_builtin_tools_model"
         if not compound_builtin_tools_are_valid(raw_compound_tools):
             return "invalid_compound_builtin_tools"
-    if _request_body_requests_structured_outputs(
-        extra_body
-    ) and not model_registry.supports(model, GroqFeature.STRUCTURED_OUTPUTS):
+    response_format = extra_body.get("response_format")
+    if invalid_response_format(response_format):
+        return "invalid_response_format"
+    if requests_structured_output(response_format) and not model_registry.supports(
+        model, GroqFeature.STRUCTURED_OUTPUTS
+    ):
         return "unsupported_structured_outputs_model"
     if _request_body_requests_reasoning(extra_body) and not model_registry.supports(
         model, GroqFeature.REASONING
     ):
         return "unsupported_reasoning_model"
     return None
+
+
+def validate_generation_options(
+    model_registry: GroqModelRegistry,
+    request: TextGenerationRequest,
+    *,
+    service_action: bool = False,
+) -> None:
+    """Validate shared generation settings with the caller's translated errors."""
+    validate_chat_format(request)
+    error = compound_builtin_tools_error_message(
+        model_registry, request.model, request.compound_builtin_tools
+    ) or request_body_options_error_message(
+        model_registry, request.model, request.extra_body
+    )
+    if error:
+        if service_action:
+            raise translated_service_error(error, "request_invalid", message=error)
+        raise translated_error(error, "invalid_request_options")
 
 
 def request_body_options_error_message(
@@ -562,63 +682,111 @@ def _serialized_json_string_token_estimate(serialized: str) -> int:
     return _approximate_tokens(encoded_bytes)
 
 
+def _compact_value_token_estimate(value: Any, budget: int | None) -> int:
+    byte_limit = None if budget is None else budget * _APPROX_CHARS_PER_TOKEN
+    return _approximate_tokens(compact_json_utf8_size(value, limit=byte_limit))
+
+
 def _payload_token_estimate(
-    value: Any, string_estimates: dict[int, tuple[str, int]] | None = None
+    value: Any,
+    string_estimates: dict[int, tuple[str, int]] | None = None,
+    *,
+    budget: int | None = None,
 ) -> int:
-    """Return a rough token estimate for request payload values."""
+    """Estimate request tokens, stopping once the budget is known to be exceeded."""
     if value is None:
         return 0
+    items: Iterable[Any]
     if isinstance(value, dict):
-        # Image URLs, especially base64 data, encode transport bytes rather than
-        # text tokens. The provider enforces its model-specific image budget.
+        # Base64 represents transport bytes. Count image tokens separately.
         if value.get("type") == "image_url":
             return 0
-        return sum(
-            _payload_token_estimate(item, string_estimates) for item in value.values()
+        items = value.values()
+    elif isinstance(value, list):
+        items = value
+    elif isinstance(value, str):
+        if len(value) < 1024:
+            string_estimates = None
+        if string_estimates is not None and (
+            estimate := string_estimates.get(id(value))
+        ):
+            return estimate[1]
+        tokens = _compact_value_token_estimate(value, budget)
+        if string_estimates is not None and (budget is None or tokens <= budget):
+            string_estimates[id(value)] = (value, tokens)
+        return tokens
+    else:
+        try:
+            return _compact_value_token_estimate(value, budget)
+        except TypeError:
+            return 0
+
+    tokens = 0
+    for item in items:
+        tokens += _payload_token_estimate(
+            item, string_estimates, budget=None if budget is None else budget - tokens
         )
-    if isinstance(value, list):
-        return sum(_payload_token_estimate(item, string_estimates) for item in value)
-    if not isinstance(value, str) or len(value) < 1024:
-        string_estimates = None
-    if (
-        string_estimates is not None
-        and (estimate := string_estimates.get(id(value))) is not None
-    ):
-        return estimate[1]
-    try:
-        encoded = json.dumps(value, separators=(",", ":"), ensure_ascii=False)
-    except TypeError:
-        return 0
-    tokens = _approximate_tokens(len(encoded.encode("utf-8")))
-    if string_estimates is not None:
-        string_estimates[id(value)] = (value, tokens)
+        if budget is not None and tokens > budget:
+            break
     return tokens
 
 
-def request_context_window_error(
+async def async_request_context_window_error(
+    hass: HomeAssistant,
     model_registry: GroqModelRegistry,
     request: TextGenerationRequest,
     *,
     string_estimates: dict[int, tuple[str, int]] | None = None,
 ) -> str | None:
-    """Return an error when a request is too large for the model context window."""
+    """Validate ordinary requests inline and size dense payloads in the executor."""
     context_window = model_registry.context_window(request.model)
     if context_window is None:
         return None
-    payload = (
+    payload = _context_payload(request)
+    if not large_json_structure(payload):
+        return _context_window_error(context_window, request, payload, string_estimates)
+
+    # Executor work may finish after the caller is cancelled.
+    estimates = string_estimates.copy() if string_estimates is not None else None
+    error = await hass.async_add_executor_job(
+        _context_window_error, context_window, request, payload, estimates
+    )
+    if string_estimates is not None and estimates is not None:
+        string_estimates.update(estimates)
+    return error
+
+
+def _context_payload(request: TextGenerationRequest) -> dict[str, Any]:
+    if isinstance(request, VisionRequest):
+        return build_vision_payload(request)
+    return (
         build_structured_generation_payload(request)
         if isinstance(request, StructuredGenerationRequest)
         else build_text_generation_payload(request)
     )
-    prompt_estimate = _payload_token_estimate(payload, string_estimates)
-    requested_completion = max(_completion_token_requests(request), default=0)
-    estimated_total = prompt_estimate + requested_completion
-    if estimated_total <= context_window:
+
+
+def _context_window_error(
+    context_window: int,
+    request: TextGenerationRequest,
+    payload: dict[str, Any],
+    string_estimates: dict[int, tuple[str, int]] | None,
+) -> str | None:
+    requested_completion = max(completion_token_requests(request), default=0)
+    image_tokens = (
+        2048 * image_count(payload) if request.model == QWEN_VISION_MODEL else 0
+    )
+    prompt_estimate = _payload_token_estimate(
+        payload,
+        string_estimates,
+        budget=context_window - requested_completion - image_tokens,
+    )
+    if prompt_estimate + image_tokens + requested_completion <= context_window:
         return None
     return (
-        f"Groq model {request.model} has a {context_window:,} token context window; "
-        f"this request is estimated at {estimated_total:,} tokens including the "
-        "requested completion. Shorten the prompt, schema, or request body options, "
+        f"Groq model {request.model} has a {context_window:,} token context window. "
+        "The estimated tokens for this request and its requested completion exceed "
+        "that window. Shorten the prompt, schema, or request body options, "
         "or reduce max completion tokens."
     )
 
@@ -679,8 +847,32 @@ def selector_to_json_schema(validator: Any) -> dict[str, Any]:
 
     # AI tasks can provide Probatio structures with HA selectors. Convert only
     # the selector shapes this integration can represent safely as JSON Schema.
-    if selector_type == "text":
-        return {"type": "string"}
+    if selector_type in ("text", "select", "object"):
+        item_schema: dict[str, Any] = {"type": "string"}
+        if selector_type == "select" and not config.get("custom_value"):
+            if options := config.get("options"):
+                item_schema["enum"] = [
+                    option.get("value") if isinstance(option, dict) else option
+                    for option in options
+                ]
+        elif selector_type == "object":
+            item_schema = {"type": "object"}
+            if "fields" in config:
+                fields: dict[Any, Any] = {}
+                for name, field in config["fields"].items():
+                    marker = (
+                        probatio.Required
+                        if field.get("required")
+                        else probatio.Optional
+                    )
+                    child = field["selector"]
+                    fields[marker(name)] = (
+                        selector.selector(child) if isinstance(child, dict) else child
+                    )
+                item_schema = schema_to_json_schema(probatio.Schema(fields))
+        if config.get("multiple"):
+            return {"type": "array", "items": item_schema}
+        return item_schema
     if selector_type == "boolean":
         return {"type": "boolean"}
     if selector_type == "number":
@@ -690,21 +882,6 @@ def selector_to_json_schema(validator: Any) -> dict[str, Any]:
         if "max" in config:
             schema["maximum"] = config["max"]
         return schema
-    if selector_type == "select":
-        options = config.get("options", [])
-        values = [
-            option.get("value") if isinstance(option, dict) else option
-            for option in options
-        ]
-        item_schema: dict[str, Any] = {"type": "string"}
-        if values:
-            item_schema["enum"] = values
-        if config.get("multiple"):
-            return {"type": "array", "items": item_schema}
-        return item_schema
-    if selector_type == "object":
-        return {"type": "object"}
-
     if validator is str:
         return {"type": "string"}
     if validator is bool:

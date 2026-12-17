@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
     area_registry as ar,
@@ -15,15 +16,244 @@ from homeassistant.helpers import (
     entity_registry as er,
 )
 
+from .const import DOMAIN as _DOMAIN
+
 if TYPE_CHECKING:  # pragma: no cover
     from .models import DeviceState
+
+
+# Shared per-registry name-resolution cache, keyed in hass.data[DOMAIN]. Both
+# sub-dicts hold registry-derived values only (area name; device display name),
+# so they stay valid until a registry edit — the integration clears them on
+# entity/device/area registry-updated events (see __init__.async_setup). Scoped
+# to the whole integration (not per entry) so a hot entity resolves ONCE per
+# tick across every group's sensors, not once per sensor — the cost scales with
+# entity count, so this is the lever on large installs.
+NAME_CACHE_KEY = "_name_cache"
+
+
+def _name_cache(hass: HomeAssistant) -> dict[str, dict] | None:
+    """Return the shared name cache, or None if setup has not created it.
+
+    None → callers resolve directly (uncached but correct): keeps the resolvers
+    pure and safe when called before setup or in a unit test without the slot.
+    """
+    domain_data = hass.data.get(_DOMAIN)
+    if not isinstance(domain_data, dict):
+        return None
+    cache = domain_data.get(NAME_CACHE_KEY)
+    return cache if isinstance(cache, dict) else None
+
+
+def init_name_cache(hass: HomeAssistant) -> dict[str, dict]:
+    """Create (idempotently) the shared name cache in hass.data[DOMAIN]."""
+    domain_data = hass.data.setdefault(_DOMAIN, {})
+    cache = domain_data.get(NAME_CACHE_KEY)
+    if not isinstance(cache, dict):
+        cache = {"area": {}, "dev": {}}
+        domain_data[NAME_CACHE_KEY] = cache
+    return cache
+
+
+def clear_name_cache(hass: HomeAssistant) -> None:
+    """Drop all cached name resolutions (called on any registry-updated event)."""
+    cache = _name_cache(hass)
+    if cache is not None:
+        cache["area"].clear()
+        cache["dev"].clear()
+
+
+# Suffix → network type inference. Only unambiguous mappings (LQI = Zigbee).
+_SIGNAL_SUFFIX_NETWORK_TYPE: dict[str, str] = {
+    "_linkquality": "zigbee_lqi",
+    "_lqi": "zigbee_lqi",
+}
+
+
+def as_label_list(value: object) -> list[str]:
+    """Coerce a stored label-config value to a list of label_ids.
+
+    CONF_LABELS / CONF_NON_ESSENTIAL_LABEL are lists, but a pre-release build stored
+    the non-essential label as a single STRING (or omitted it). Coerce defensively so
+    an old-shaped entry is not iterated char-by-char: "" -> [], "id" -> ["id"],
+    None -> [], a list passes through.
+    """
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return list(value)
+
+
+def resolve_label_members(hass: HomeAssistant, label_ids: list[str]) -> list[str]:
+    """Resolve HA label_ids to a deduped, ordered list of monitored entity_ids.
+
+    Membership = union of entities carrying a label DIRECTLY and every entity of a
+    DEVICE carrying a label. Order is deterministic: labels are processed in the given
+    order and, within each label, directly-labeled entities come before that label's
+    device-derived entities; dedup preserves first sight across the whole walk.
+
+    DISABLED entities are excluded. On the DIRECT path ``async_entries_for_label``
+    returns disabled entities, so we filter ``disabled_by is None`` explicitly; on the
+    DEVICE path ``async_entries_for_device`` already excludes them by default. A
+    disabled entity has no state object, so monitoring it would count it offline
+    forever and poison the group's availability %, offline count and MTBF/MTTR; the
+    explicit filter also removes the asymmetry that would otherwise keep a disabled
+    entity when labeled directly but drop it when its device is labeled. HIDDEN
+    entities are kept — they still have a live state and are legitimately monitorable;
+    the user only hid them from dashboards.
+
+    Returns [] when label_ids is empty (a label group with no labels monitors
+    nothing). Note the empty-but-labels-set guard lives in the CALLER: an empty
+    result for a non-empty label set can be a transient registry hiccup and must not
+    trigger a history-pruning membership shrink.
+    """
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    seen: dict[str, None] = {}  # insertion-ordered set
+    for label_id in label_ids:
+        for ent in er.async_entries_for_label(ent_reg, label_id):
+            # async_entries_for_label returns disabled entities; filter them here.
+            if ent.disabled_by is None:
+                seen.setdefault(ent.entity_id, None)
+        for device in dr.async_entries_for_label(dev_reg, label_id):
+            # async_entries_for_device defaults include_disabled_entities=False, so
+            # the device path already excludes disabled entities — no filter needed
+            # (adding one would be dead code and symmetrically redundant).
+            for ent in er.async_entries_for_device(ent_reg, device.id):
+                seen.setdefault(ent.entity_id, None)
+    return list(seen)
+
+
+def infer_network_type(signal_entity_id: str, unit: str | None = None) -> str:
+    """Infer network type from the signal sensor's entity_id suffix, else its unit.
+
+    A %-unit sensor (e.g. a Tasmota *_rssi in %) is 'percent' — read on the dBm
+    'generic' scale, 10 % would classify as good. 'generic' if unknown.
+    """
+    for suffix, nt in _SIGNAL_SUFFIX_NETWORK_TYPE.items():
+        if signal_entity_id.endswith(suffix):
+            return nt
+    if unit == "%":
+        return "percent"
+    return "generic"
+
+
+def infer_sensor_network_type(hass: HomeAssistant, sensor: str) -> str:
+    """infer_network_type with the sensor's unit: live state, else the registry
+    (the state may not exist yet at startup)."""
+    state = hass.states.get(sensor)
+    unit = state.attributes.get("unit_of_measurement") if state else None
+    if unit is None and (reg := er.async_get(hass).async_get(sensor)):
+        unit = reg.unit_of_measurement
+    return infer_network_type(sensor, unit)
+
+
+def detect_signal_entity(hass: HomeAssistant, entity_id: str) -> str:
+    """Auto-detect signal sensor for an entity. Returns entity_id or empty string.
+
+    Detection order:
+    1. Device registry sibling with device_class=SIGNAL_STRENGTH
+    2. Naming convention on slug: *_linkquality, *_signal_strength, *_rssi, *_lqi, *_signal
+    3. Same as 2 but with known HA suffixes (_last_seen, _last_updated) stripped first
+    """
+    ent_reg = er.async_get(hass)
+    entry = ent_reg.async_get(entity_id)
+    if entry and entry.device_id:
+        for ent in er.async_entries_for_device(ent_reg, entry.device_id):
+            if ent.entity_id == entity_id:
+                continue
+            if (
+                ent.original_device_class == SensorDeviceClass.SIGNAL_STRENGTH
+                or ent.device_class == SensorDeviceClass.SIGNAL_STRENGTH
+            ):
+                return ent.entity_id
+
+    parts = entity_id.split(".", 1)
+    if len(parts) == 2:  # pragma: no branch
+        slug = parts[1]
+        signal_suffixes = (
+            "_linkquality",
+            "_signal_strength",
+            "_rssi",
+            "_lqi",
+            "_signal",
+        )
+        slugs_to_try = [slug]
+        for strip_suffix in ("_last_seen", "_last_updated"):
+            if slug.endswith(strip_suffix):
+                slugs_to_try.append(slug[: -len(strip_suffix)])
+                break
+        for base in slugs_to_try:
+            for suffix in signal_suffixes:
+                candidate = f"sensor.{base}{suffix}"
+                if hass.states.get(candidate):
+                    return candidate
+
+    return ""
+
+
+def detect_battery_entity(hass: HomeAssistant, entity_id: str) -> str:
+    """Auto-detect battery entity for a monitored entity. Returns entity_id or ''."""
+    ent_reg = er.async_get(hass)
+    entry = ent_reg.async_get(entity_id)
+    if entry and entry.device_id:
+        for ent in er.async_entries_for_device(ent_reg, entry.device_id):
+            if ent.entity_id == entity_id:
+                continue
+            if ent.original_device_class == SensorDeviceClass.BATTERY or (
+                ent.device_class == SensorDeviceClass.BATTERY
+            ):
+                return ent.entity_id
+
+    parts = entity_id.split(".", 1)
+    if len(parts) == 2:  # pragma: no branch
+        battery_entity = f"sensor.{parts[1]}_battery"
+        if hass.states.get(battery_entity):
+            return battery_entity
+
+    return ""
+
+
+def build_signal_map(
+    hass: HomeAssistant, entities: list[str]
+) -> dict[str, dict[str, str]]:
+    """Auto-build a signal entity map for entities with a detectable signal sensor.
+
+    Used at runtime for label-group members (no per-entity wizard input available).
+    Only entities whose signal sensor auto-detects get an entry; others are omitted
+    (no signal monitoring, same as an unmapped static-group entity).
+    """
+    signal_map: dict[str, dict[str, str]] = {}
+    for entity_id in entities:
+        sensor = detect_signal_entity(hass, entity_id)
+        if sensor:
+            signal_map[entity_id] = {
+                "sensor": sensor,
+                "network_type": infer_sensor_network_type(hass, sensor),
+            }
+    return signal_map
 
 
 def resolve_area_name(hass: HomeAssistant, entity_id: str) -> str | None:
     """Return the area name for entity_id, or None if unassigned.
 
-    Priority: entity area_id → device area_id → None.
+    Priority: entity area_id → device area_id → None. Fully registry-derived, so
+    the result is memoized in the shared name cache and reused until a registry
+    edit clears it (see ``clear_name_cache``).
     """
+    cache = _name_cache(hass)
+    if cache is not None:
+        area_cache = cache["area"]
+        if entity_id in area_cache:
+            return area_cache[entity_id]
+    result = _resolve_area_name_uncached(hass, entity_id)
+    if cache is not None:
+        cache["area"][entity_id] = result
+    return result
+
+
+def _resolve_area_name_uncached(hass: HomeAssistant, entity_id: str) -> str | None:
     ent_reg = er.async_get(hass)
     entry = ent_reg.async_get(entity_id)
     if not entry:
@@ -47,19 +277,44 @@ def resolve_display_name(
 
     If use_device_names is True, prefer the device name from the device registry.
     Falls back to friendly_name state attribute, then to an entity_id slug.
+
+    Only the device-name branch (registry-derived) is cached; the friendly_name
+    fallback reads live state (NOT a registry event) and is never cached, so a
+    friendly_name change is always reflected immediately.
     """
     if use_device_names:
-        ent_reg = er.async_get(hass)
-        entry = ent_reg.async_get(entity_id)
-        if entry and entry.device_id:
-            dev_reg = dr.async_get(hass)
-            device = dev_reg.async_get(entry.device_id)
-            if device and (device.name_by_user or device.name):
-                return device.name_by_user or device.name
+        device_name = _resolve_device_name(hass, entity_id)
+        if device_name is not None:
+            return device_name
     state = hass.states.get(entity_id)
     if state and state.attributes.get("friendly_name"):
         return state.attributes["friendly_name"]
     return entity_id.split(".")[-1].replace("_", " ").title()
+
+
+def _resolve_device_name(hass: HomeAssistant, entity_id: str) -> str | None:
+    """Return the entity's device display name (name_by_user or name), or None.
+
+    Registry-derived → memoized in the shared name cache (``dev`` sub-dict),
+    cleared on registry edits. None means "no device name — use the live
+    friendly_name fallback", and is itself cached so repeat misses don't re-walk.
+    """
+    cache = _name_cache(hass)
+    if cache is not None:
+        dev_cache = cache["dev"]
+        if entity_id in dev_cache:
+            return dev_cache[entity_id]
+    ent_reg = er.async_get(hass)
+    entry = ent_reg.async_get(entity_id)
+    result: str | None = None
+    if entry and entry.device_id:
+        dev_reg = dr.async_get(hass)
+        device = dev_reg.async_get(entry.device_id)
+        if device and (device.name_by_user or device.name):
+            result = device.name_by_user or device.name
+    if cache is not None:
+        cache["dev"][entity_id] = result
+    return result
 
 
 def dedup_display_names(names: list[str]) -> list[str]:

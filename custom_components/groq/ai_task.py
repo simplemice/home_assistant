@@ -31,17 +31,16 @@ from .chat import (
     _chat_log_tools,
     prepare_tool_round,
 )
-from .const import CONF_SUBENTRY_ID
-from .entity import service_device_info
+from .const import FEATURE_TEXT_GENERATION, CONF_SUBENTRY_ID
+from .entity import service_device_info, service_entity_unique_id
 from .errors import GroqApiError, translated_error
 from .feature_registry import GroqFeature
-from .model_registry import GroqCapability, GroqModelRegistry
+from .model_registry import GroqCapability, GroqModelRegistry, supports_strict_outputs
 from .runtime import async_get_runtime
-from .structured import validate_json_schema_data
+from .structured import strict_schema_compatible, validate_json_schema_data
 from .text_generation import (
-    compound_builtin_tools_error_message,
-    request_body_options_error_message,
-    request_context_window_error,
+    validate_generation_options,
+    async_request_context_window_error,
     service_generation_options,
     service_model,
     service_name,
@@ -53,7 +52,6 @@ from .text_generation import (
     service_system_prompt,
     service_unique_id,
     structured_generation_request,
-    text_generation_service_data,
     schema_to_json_schema,
 )
 from .tool_tasks import async_record_chat_completion
@@ -69,11 +67,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up Groq AI task entities from text generation services."""
     runtime = await async_get_runtime(hass, config_entry)
-    for service_data in text_generation_service_data(config_entry):
-        if not runtime.model_registry.supports(
-            service_model(config_entry, service_data),
-            GroqFeature.TEXT_GENERATION,
-        ):
+    for service_data in runtime.services_by_type.get(FEATURE_TEXT_GENERATION, ()):
+        if not runtime.supports_ai_task(config_entry, service_data):
             continue
         async_add_entities(
             [
@@ -195,8 +190,8 @@ class GroqAITaskEntity(AITaskEntity):
         self._client = client
         self._model_registry = model_registry or GroqModelRegistry()
         self._service_name = service_name(config_entry, service_data)
-        self._attr_unique_id = (
-            f"{service_unique_id(config_entry, service_data)}_ai_task"
+        self._attr_unique_id = service_entity_unique_id(
+            service_unique_id(config_entry, service_data), "ai_task"
         )
         self._attr_supported_features = AITaskEntityFeature.GENERATE_DATA
         if self._model_registry.supports(
@@ -235,6 +230,7 @@ class GroqAITaskEntity(AITaskEntity):
                 self._config_entry, self._service_data, self._model_registry
             ),
             service_id=service_unique_id(self._config_entry, self._service_data),
+            config_subentry_id=self._service_data.get(CONF_SUBENTRY_ID),
             protect_free_tier=service_protect_free_tier(
                 self._config_entry, self._service_data
             ),
@@ -309,25 +305,15 @@ class GroqAITaskEntity(AITaskEntity):
             )
         return data
 
-    def _raise_request_errors(
+    async def _async_raise_request_errors(
         self,
         request: TextGenerationRequest,
         history_cache: ChatHistoryCache,
     ) -> None:
         """Raise Home Assistant errors for invalid Groq request options."""
-        if error := compound_builtin_tools_error_message(
-            self._model_registry,
-            request.model,
-            request.compound_builtin_tools,
-        ):
-            raise translated_error(error, "invalid_request_options")
-        if error := request_body_options_error_message(
-            self._model_registry,
-            request.model,
-            request.extra_body,
-        ):
-            raise translated_error(error, "invalid_request_options")
-        if error := request_context_window_error(
+        validate_generation_options(self._model_registry, request)
+        if error := await async_request_context_window_error(
+            self.hass,
             self._model_registry,
             request,
             string_estimates=history_cache.string_estimates,
@@ -400,13 +386,15 @@ class GroqAITaskEntity(AITaskEntity):
                 history_cache,
             )
             request, final_tool_round = prepare_tool_round(request, iteration)
-            self._raise_request_errors(request, history_cache)
+            await self._async_raise_request_errors(request, history_cache)
             result = await self._client.async_generate_text(request)
             await async_record_chat_completion(
+                self.hass,
                 chat_log,
                 request,
                 result,
                 service_unique_id(self._config_entry, self._service_data),
+                client=self._client,
                 final_tool_round=final_tool_round,
             )
             if not chat_log.unresponded_tool_results:
@@ -429,7 +417,7 @@ class GroqAITaskEntity(AITaskEntity):
                 task, instructions, chat_log, history_cache
             ),
         )
-        self._raise_request_errors(request, history_cache)
+        await self._async_raise_request_errors(request, history_cache)
         result = await self._client.async_generate_text(request)
         data: Any = result.text
         if task.structure is not None or schema is not None:
@@ -455,6 +443,14 @@ class GroqAITaskEntity(AITaskEntity):
         chat_log: conversation.ChatLog,
     ) -> GenDataTaskResult:
         """Generate data for a Home Assistant AI task."""
+        with self._client.usage.measure("ai_task"):
+            return await self._async_run_ai_task(task, chat_log)
+
+    async def _async_run_ai_task(
+        self,
+        task: GenDataTask,
+        chat_log: conversation.ChatLog,
+    ) -> GenDataTaskResult:
         instructions = task.instructions
         schema = None
         schema_name = service_schema_name(
@@ -475,7 +471,7 @@ class GroqAITaskEntity(AITaskEntity):
         ):
             raise translated_error(
                 "Browser search cannot be combined with structured output",
-                "invalid_request_options",
+                "browser_search_structured_output",
             )
 
         if tools := _chat_log_tools(chat_log):
@@ -519,12 +515,12 @@ class GroqAITaskEntity(AITaskEntity):
                     task, instructions, chat_log, history_cache
                 ),
                 strict=(
-                    True
+                    supports_strict_outputs(model) and strict_schema_compatible(schema)
                     if task.structure is not None
                     else service_strict(self._config_entry, self._service_data)
                 ),
             )
-            self._raise_request_errors(request, history_cache)
+            await self._async_raise_request_errors(request, history_cache)
             try:
                 response = await self._client.async_generate_structured(request)
             except GroqApiError as err:

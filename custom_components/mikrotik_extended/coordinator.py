@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import ipaddress
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from ipaddress import IPv4Network
+from itertools import count
 from time import monotonic
 
 from homeassistant.components.switch import DOMAIN as SWITCH_DOMAIN
@@ -26,6 +30,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_platform as ep
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -34,6 +39,7 @@ from homeassistant.helpers.issue_registry import (
     async_create_issue,
     async_delete_issue,
 )
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import slugify
 from homeassistant.util.dt import utcnow
@@ -47,7 +53,9 @@ from .const import (
     CONF_SENSOR_CONTAINERS,
     CONF_SENSOR_ENVIRONMENT,
     CONF_SENSOR_FILTER,
+    CONF_SENSOR_INTERFACE_LISTS,
     CONF_SENSOR_INTERFACES,
+    CONF_SENSOR_IPV6_FIREWALL,
     CONF_SENSOR_KIDCONTROL,
     CONF_SENSOR_LTE,
     CONF_SENSOR_MANGLE,
@@ -71,7 +79,9 @@ from .const import (
     DEFAULT_SENSOR_CONTAINERS,
     DEFAULT_SENSOR_ENVIRONMENT,
     DEFAULT_SENSOR_FILTER,
+    DEFAULT_SENSOR_INTERFACE_LISTS,
     DEFAULT_SENSOR_INTERFACES,
+    DEFAULT_SENSOR_IPV6_FIREWALL,
     DEFAULT_SENSOR_KIDCONTROL,
     DEFAULT_SENSOR_LTE,
     DEFAULT_SENSOR_MANGLE,
@@ -94,7 +104,7 @@ from .const import (
     MIN_TRACK_HOSTS_INTERVAL,
 )
 from .encoding_repair import RAW_SUFFIX, collect_renames
-from .mikrotikapi import MikrotikAPI
+from .mikrotikapi import SCRIPT_OUTPUT_VARIABLE, MikrotikAPI
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -140,6 +150,28 @@ def _package_enabled(packages: dict, name: str) -> bool:
     return name in packages and packages[name]["enabled"]
 
 
+# The state flags of a container row and the status text each stands for, in
+# the order they are looked for. A container between two states carries the
+# flag of the transition only, and one whose image is still being fetched
+# carries "downloading/extracting" (all read live on RouterOS 7.25.3).
+# The NAT rules that get a switch. The rules that every router has, such as
+# masquerade, are left out.
+_NAT_SWITCH_ACTIONS = ("dst-nat", "redirect", "socksify")
+
+_CONTAINER_STATE_FLAGS = (
+    ("stopped", "stopped"),
+    ("downloading/extracting", "extracting"),
+    ("starting", "starting"),
+    ("stopping", "stopping"),
+    ("running", "running"),
+)
+
+
+def _flag_set(value) -> bool:
+    """Tell whether a RouterOS flag is set, sent as a bool or as text."""
+    return value is True or str(value).lower() in ("true", "yes", "1")
+
+
 # Newer RouterOS names a container with a generated UUID when the user does
 # not pick one; such a name is useless as a label.
 _GENERATED_CONTAINER_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
@@ -169,39 +201,231 @@ def _prefer_comment_uniq_id(store: dict, stale_uids=()) -> None:
             vals["uniq-id"] = comment
 
 
-def _disambiguate_uniq_ids(store: dict, stale_uids=()) -> list[str]:
+def _disambiguate_uniq_ids(store: dict, stale_uids=(), numbers: dict | None = None) -> list[str]:
     """Give colliding uniq-id values a stable suffix; return the collided bases.
 
-    The comment is used when it tells the entries apart, otherwise a positional
-    index. The RouterOS list id is deliberately not used: it changes whenever an
-    entry is removed and re-added, which would register a new entity instead of
-    updating the existing one.
+    The comment is used when it tells the entries apart, otherwise a number.
+    The RouterOS list id is deliberately not used: it changes whenever an
+    entry is removed and re-added, which would register a new entity instead
+    of updating the existing one.
+
+    Nothing on the router tells identical rules apart, so the number says
+    nothing about a rule beyond the order in which it was first seen. What
+    can be done is to keep it from moving: ``numbers`` holds, per colliding
+    reference, which row was given which number, and is passed in again on
+    every read. A row keeps its number for as long as it lives, also when it
+    is the only one left; a new identical rule gets the lowest number no rule
+    on the router holds; a rule that leaves frees its number. The order of
+    the rules on the router no longer decides anything, so removing one rule
+    does not hand its entity to the next. Without ``numbers`` the rows are
+    numbered in store order, which is what a first read does.
 
     Rows in ``stale_uids`` are no longer on the router and only survive on the
     pruning grace period. They must not take part in disambiguation: a rule
     re-created with the same comment briefly overlaps its own dead row, and
     suffixing both would mint throwaway entities and strand the original one
-    (its stored uniq-id would never match a live row again).
+    (its stored uniq-id would never match a live row again). The number of
+    such a row is free for a new identical rule, which is how the entity of a
+    re-created rule finds its successor; when no rule takes it, the row has
+    it back should a later read bring the row again.
     """
+    if numbers is None:
+        numbers = {}
     seen: dict[str, list[str]] = {}
     for uid, vals in store.items():
         if uid in stale_uids:
             continue
         seen.setdefault(str(vals.get("uniq-id", uid)), []).append(uid)
 
+    # Forget rows that left the store, and rows that no longer share the
+    # reference because they were given a comment of their own.
+    for base in list(numbers):
+        held = numbers[base]
+        for uid in list(held):
+            if uid not in store or (uid not in stale_uids and uid not in seen.get(base, ())):
+                del held[uid]
+        if not held:
+            del numbers[base]
+
     collided = []
     for base, uids in seen.items():
-        if len(uids) < 2:
+        if len(uids) < 2 and base not in numbers:
             continue
-        collided.append(base)
+        if len(uids) > 1:
+            collided.append(base)
         comments = [str(store[uid].get("comment", "")).strip() for uid in uids]
-        if all(comments) and len(set(comments)) == len(comments):
+        if len(uids) > 1 and all(comments) and len(set(comments)) == len(comments):
             for uid, comment in zip(uids, comments, strict=False):
                 store[uid]["uniq-id"] = f"{base} ({comment})"
-        else:
-            for index, uid in enumerate(uids, start=1):
-                store[uid]["uniq-id"] = f"{base} #{index}"
+            continue
+        held = numbers.setdefault(base, {})
+        taken = {held[uid] for uid in uids if uid in held}
+        for uid in uids:
+            if uid not in held:
+                number = next(index for index in count(1) if index not in taken)
+                # Held until now by a row on the pruning grace, if by any.
+                for other in [other for other, index in held.items() if index == number]:
+                    del held[other]
+                held[uid] = number
+                taken.add(number)
+            store[uid]["uniq-id"] = f"{base} #{held[uid]}"
     return collided
+
+
+# The IPv6 firewall menus, each in a store of its own: the RouterOS list ids
+# start again in every menu, so "*1" can exist in all four. Per store: the
+# menu, and the action parameters shown as attributes next to the matchers.
+_IPV6_FIREWALL_MENUS = {
+    "ipv6_filter": ("/ipv6/firewall/filter", ("address-list",)),
+    "ipv6_raw": ("/ipv6/firewall/raw", ("address-list",)),
+    "ipv6_nat": ("/ipv6/firewall/nat", ("to-address", "to-ports")),
+    "ipv6_mangle": (
+        "/ipv6/firewall/mangle",
+        ("address-list", "new-packet-mark", "new-connection-mark", "new-routing-mark"),
+    ),
+}
+
+# The matchers kept on a rule and shown as attributes. One the rule does not
+# set reads as "any".
+_IPV6_RULE_MATCHERS = (
+    "protocol",
+    "src-address",
+    "src-address-list",
+    "src-port",
+    "dst-address",
+    "dst-address-list",
+    "dst-port",
+    "in-interface",
+    "in-interface-list",
+    "out-interface",
+    "out-interface-list",
+    "connection-state",
+    "tcp-flags",
+)
+
+# Everything that defines an IPv6 rule, in a fixed order: what it matches on,
+# then what its action is given. The signature of a rule is built from the
+# ones it sets. It is the reference of a rule without a comment, so the
+# list is not free to change: a field added later gives a new reference, and
+# so a new entity, to every uncommented rule that sets it, and removing one
+# does the same. Deliberately absent are the comment, the counters and flags
+# the router maintains (bytes, packets, invalid, dynamic), and "log", so that
+# turning logging on for a rule keeps its entity.
+_IPV6_SIGNATURE_FIELDS = (
+    "protocol",
+    "src-address",
+    "src-address-list",
+    "src-address-type",
+    "src-port",
+    "src-mac-address",
+    "dst-address",
+    "dst-address-list",
+    "dst-address-type",
+    "dst-port",
+    "port",
+    "in-interface",
+    "in-interface-list",
+    "in-bridge-port",
+    "in-bridge-port-list",
+    "out-interface",
+    "out-interface-list",
+    "out-bridge-port",
+    "out-bridge-port-list",
+    "connection-state",
+    "connection-nat-state",
+    "connection-mark",
+    "connection-type",
+    "connection-bytes",
+    "connection-limit",
+    "connection-rate",
+    "packet-mark",
+    "routing-mark",
+    "packet-size",
+    "tcp-flags",
+    "tcp-mss",
+    "icmp-options",
+    "hop-limit",
+    "headers",
+    "dscp",
+    "priority",
+    "ingress-priority",
+    "ipsec-policy",
+    "limit",
+    "dst-limit",
+    "nth",
+    "random",
+    "per-connection-classifier",
+    "time",
+    "tls-host",
+    "content",
+    "log-prefix",
+    "reject-with",
+    "address-list",
+    "address-list-timeout",
+    "to-address",
+    "to-ports",
+    "new-packet-mark",
+    "new-connection-mark",
+    "new-routing-mark",
+    "new-dscp",
+    "new-priority",
+    "new-mss",
+    "new-hop-limit",
+    "passthrough",
+    "route-dst",
+    "sniff-target",
+    "sniff-target-port",
+    "sniff-id",
+)
+
+
+def _ipv6_rule_signature(row: dict) -> str:
+    """The contents of one IPv6 firewall rule as a string.
+
+    The reference of a rule without a comment, and what confirms that a
+    re-created rule is the same one. Only the fields the rule sets take part,
+    so two rules are told apart by any of them.
+
+    RouterOS writes a negated match as "!" in front of the value. The entity
+    id is a slug of this string, and a slug drops the "!": a rule and its
+    negated twin would end up under one id, and one of them without a switch.
+    So the negation is spelled out.
+    """
+    parts = [str(row.get("chain", "")), str(row.get("action", ""))]
+    parts += [f"{name}={str(row[name]).replace('!', 'not-')}" for name in _IPV6_SIGNATURE_FIELDS if name in row]
+    return ",".join(parts)
+
+
+def _ipv6_rule_spec(extras: tuple) -> tuple[list, list]:
+    """The parse_api field list and derived keys for one IPv6 firewall menu."""
+    vals = [
+        {"name": ".id"},
+        {"name": "chain"},
+        {"name": "action"},
+        {"name": "comment"},
+        *({"name": name, "default": "any"} for name in _IPV6_RULE_MATCHERS),
+        *({"name": name} for name in extras),
+        {"name": "passthrough", "type": "bool", "default": False},
+        # RouterOS leaves "disabled" out of the reply for a rule that is
+        # enabled, so a missing value means not disabled.
+        {
+            "name": "enabled",
+            "source": "disabled",
+            "type": "bool",
+            "reverse": True,
+            "default": False,
+        },
+    ]
+    label = [
+        {"name": "name"},
+        {"action": "combine"},
+        {"key": "action"},
+        {"text": ","},
+        {"key": "protocol"},
+        {"text": ":"},
+        {"key": "dst-port"},
+    ]
+    return vals, [label]
 
 
 def _split_queue_fields(entry: dict, vals: dict) -> None:
@@ -740,6 +964,11 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
             "routing_rules": {},
             "filter": {},
             "raw": {},
+            "ipv6_filter": {},
+            "ipv6_raw": {},
+            "ipv6_nat": {},
+            "ipv6_mangle": {},
+            "interface_list_member": {},
             "lte": {},
             "route": {},
             "active_wan": {},
@@ -804,6 +1033,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self.routing_rules_removed = {}
         self.filter_removed = {}
         self.raw_removed = {}
+        self.ipv6_firewall_removed: set[tuple[str, str]] = set()
         self._routes_restored = False
         self._routes_read = False
         self._routes_replaced: set[str] = set()
@@ -827,6 +1057,8 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
 
         self.async_mac_lookup = AsyncMacLookup()
         self.accessrights_reported = False
+        self._kid_control_profile_reported = False
+        self._legacy_issues_deleted = False
 
         self.last_hwinfo_update = datetime(1970, 1, 1)
         # When the traffic counters were last read, so the rate can be based on
@@ -834,9 +1066,21 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self._traffic_read_at = None
         self.rebootcheck = 0
         self._rule_uids_migrated = False
+        # The numbers given to identical rules, per store; see
+        # _disambiguate_uniq_ids.
+        self._rule_numbers: dict[str, dict] = {}
+        self._rule_numbers_saved: dict[str, dict] = {}
+        self._rule_numbers_loaded = False
+        self._rule_numbers_unwritten = False
+        self._rule_numbers_closed = False
+        self._rule_numbers_file = self.rule_numbers_store(hass, config_entry.entry_id)
+        # The reference and the contents every rule was last seen with, per
+        # store and row; see
+        # _follow_rule_references.
+        self._rule_references: dict[str, dict[str, tuple[str, str]]] = {}
 
     # Entity keys whose reference moved from the rule contents to the comment.
-    _COMMENT_KEYED_RULES = ("nat", "mangle", "routing_rules", "filter", "raw", "queue")
+    _COMMENT_KEYED_RULES = ("nat", "mangle", "routing_rules", "filter", "raw", "queue", *_IPV6_FIREWALL_MENUS)
 
     def _migrate_rule_unique_ids(self) -> None:
         """Point entities created under the content based scheme at the new id.
@@ -853,6 +1097,21 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         registry = er.async_get(self.hass)
         entry_id = self.config_entry.entry_id
         for key in self._COMMENT_KEYED_RULES:
+            stale = self._get_stale_counters(key)
+            live = [vals for uid, vals in self.ds.get(key, {}).items() if uid not in stale]
+            # The content references that rules on the router hold right now,
+            # which are the rules without a comment. An entity registered
+            # under one of them belongs to that rule and is never handed to
+            # another: a commented copy of an uncommented rule has the same
+            # contents, and would otherwise take over its entity.
+            in_use = {slugify(str(vals.get("uniq-id", "")).lower()) for vals in live if vals.get("uniq-id") == vals.get("legacy-uniq-id")}
+            # Contents shared by rules with different comments: which of them
+            # the entity registered under those contents belonged to cannot
+            # be told, so it is moved to neither.
+            comments_by_contents: dict[str, set[str]] = {}
+            for vals in live:
+                comments_by_contents.setdefault(str(vals.get("legacy-uniq-id", "")), set()).add(str(vals.get("comment", "")))
+            ambiguous = {contents for contents, comments in comments_by_contents.items() if len(comments) > 1}
             for vals in self.ds.get(key, {}).values():
                 current = str(vals.get("uniq-id", ""))
                 if not current:
@@ -865,7 +1124,9 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                 # before it was decoded.
                 for legacy in (vals.get("legacy-uniq-id"), vals.get(f"comment{RAW_SUFFIX}")):
                     legacy = str(legacy or "")
-                    if not legacy or legacy == current:
+                    if not legacy or legacy == current or slugify(legacy.lower()) in in_use:
+                        continue
+                    if legacy in ambiguous and legacy == str(vals.get("legacy-uniq-id", "")):
                         continue
                     old_uid = f"{entry_id}-{key}-{slugify(legacy.lower())}"
                     entity_id = registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, old_uid)
@@ -878,6 +1139,210 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                         entity_id,
                     )
                     break
+
+    def _follow_rule_references(self) -> None:
+        """Keep a rule's entity when the rule's reference changes while Home Assistant runs.
+
+        The reference is the comment where there is one and the rule contents
+        otherwise, so it changes when a comment is added, removed or edited,
+        and when identical rules gain a number. The row is still the same
+        row, and the entity object stays bound to it; only the unique id the
+        registry holds would no longer match, and a second entity would be
+        registered for the rule while the first stayed until the next start.
+        So the registry entry is moved to the new unique id, and entity id,
+        name and area stay as they are.
+
+        Only the case that leaves no doubt is handled: the same RouterOS id,
+        the same contents apart from the comment, an entry registered under
+        the old unique id that is this row's, a new unique id that no entry
+        holds and no other rule on the router maps to, and an old one that
+        no other rule has taken. Everything else is left exactly as it was
+        before this existed, a second entity until the next start: rules
+        that trade or pass on their comments, a unique id that is taken,
+        contents that changed as well. A switch that is not moved cannot end
+        up on another rule; one that is moved on a guess could.
+        """
+        registry = er.async_get(self.hass)
+        for key in self._COMMENT_KEYED_RULES:
+            stale = self._get_stale_counters(key)
+            known = self._rule_references.get(key, {})
+            now: dict[str, tuple[str, str]] = {}
+            changed: list[str] = []
+            for uid, vals in self.ds.get(key, {}).items():
+                seen = (str(vals.get("uniq-id", "")), self._rule_contents(key, vals))
+                # A row on the pruning grace is not refreshed, so there is
+                # nothing to follow; what is known of it is kept in case the
+                # next read brings it back.
+                if uid in stale:
+                    now[uid] = known.get(uid, seen)
+                    continue
+                now[uid] = seen
+                if uid in known and known[uid][1] == seen[1] and self._rule_unique_id(key, known[uid][0]) != self._rule_unique_id(key, seen[0]):
+                    changed.append(uid)
+            self._rule_references[key] = now
+            if not changed:
+                continue
+
+            # How many rules map to each unique id in this read, and how
+            # many went by each one before.
+            wanted = Counter(self._rule_unique_id(key, reference) for uid, (reference, _contents) in now.items() if uid not in stale)
+            held = Counter(self._rule_unique_id(key, reference) for reference, _contents in known.values())
+            # Decided for all rows against the registry as it stands, then
+            # carried out, so that no move depends on another.
+            moves = []
+            for uid in changed:
+                old_uid, new_uid = self._rule_unique_id(key, known[uid][0]), self._rule_unique_id(key, now[uid][0])
+                if wanted[new_uid] != 1 or wanted[old_uid] or held[old_uid] != 1:
+                    continue
+                entity_id = registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, old_uid)
+                if entity_id is None or registry.async_get_entity_id(SWITCH_DOMAIN, DOMAIN, new_uid) is not None:
+                    continue
+                if self._entity_row(entity_id) not in (None, uid):
+                    continue
+                moves.append((entity_id, new_uid))
+            for entity_id, new_uid in moves:
+                registry.async_update_entity(entity_id, new_unique_id=new_uid)
+                _LOGGER.debug("Mikrotik %s moved %s along with its rule to %s", self.host, entity_id, new_uid)
+
+    @staticmethod
+    def _rule_contents(key: str, vals: dict) -> str:
+        """What a rule does, without its comment.
+
+        The reference a rule had before comments were used is that for every
+        store but the routing rules, where it begins with the comment. That
+        string stays as it is, unique ids were made of it.
+        """
+        if key == "routing_rules":
+            return ",".join(str(vals.get(field, "")) for field in ("action", "src-address", "dst-address", "routing-mark", "interface"))
+        return str(vals.get("legacy-uniq-id", ""))
+
+    def _rule_unique_id(self, key: str, reference: str) -> str:
+        """The unique id of the switch of a rule with this reference."""
+        return f"{self.config_entry.entry_id}-{key}-{slugify(reference.lower())}"
+
+    def _entity_row(self, entity_id: str) -> str | None:
+        """The store key the entity behind ``entity_id`` is bound to, None when it is not loaded."""
+        for platform in ep.async_get_platforms(self.hass, DOMAIN):
+            entity = platform.entities.get(entity_id)
+            if entity is not None:
+                return getattr(entity, "_uid", None)
+        return None
+
+    @staticmethod
+    def rule_numbers_store(hass, entry_id: str) -> Store:
+        """Where the numbers of identical rules are kept across restarts, per config entry."""
+        return Store(hass, 1, f"{DOMAIN}.rule_numbers.{entry_id}")
+
+    async def _async_load_rule_numbers(self) -> None:
+        """Bring back the numbers identical rules had before the restart.
+
+        Kept by RouterOS id, which a rule keeps while Home Assistant is down.
+        A number is only used again for a row that is on the router with the
+        reference the number was given under; _disambiguate_uniq_ids drops
+        the rest on the first read. Without the file, or with one that cannot
+        be read, the rules are numbered in the order the router lists them,
+        as they always were.
+        """
+        if self._rule_numbers_loaded:
+            return
+        try:
+            saved = await self._rule_numbers_file.async_load()
+        except Exception as error:  # a damaged file must not stop the integration
+            _LOGGER.warning("Mikrotik %s could not read the numbers of identical rules, numbering them anew: %s", self.host, error)
+            saved = None
+        self._rule_numbers_loaded = True
+        if not isinstance(saved, dict):
+            return
+        for key in self._RULE_MENUS:
+            groups = saved.get(key)
+            if not isinstance(groups, dict):
+                continue
+            numbers = {}
+            for base, held in groups.items():
+                if (
+                    isinstance(held, dict)
+                    and all(isinstance(uid, str) and isinstance(number, int) and not isinstance(number, bool) and number > 0 for uid, number in held.items())
+                    and len(set(held.values())) == len(held)
+                ):
+                    numbers[str(base)] = dict(held)
+            if numbers:
+                self._rule_numbers[key] = numbers
+        self._rule_numbers_saved = copy.deepcopy(self._rule_numbers)
+
+    def _save_rule_numbers(self) -> None:
+        """Write the numbers out when they changed."""
+        if self._rule_numbers_closed:
+            # A read that was under way when the entry was unloaded. Saving
+            # now would bring back the file a removed entry just deleted, or
+            # write over the one a reloaded entry has since written.
+            return
+        snapshot = copy.deepcopy({key: numbers for key, numbers in self._rule_numbers.items() if numbers})
+        if snapshot == self._rule_numbers_saved:
+            return
+        self._rule_numbers_saved = snapshot
+        self._rule_numbers_unwritten = True
+        self._rule_numbers_file.async_delay_save(lambda: snapshot, 5)
+
+    async def async_write_rule_numbers(self) -> None:
+        """Write the numbers out now, for an entry that is being unloaded.
+
+        A save that is still waiting would otherwise be written after the
+        entry is gone, and bring back the file its removal had just deleted.
+        """
+        self._rule_numbers_closed = True
+        if not self._rule_numbers_unwritten:
+            return
+        try:
+            await self._rule_numbers_file.async_save(self._rule_numbers_saved)
+        except Exception as error:  # a full disk must not keep the entry from unloading
+            _LOGGER.warning("Mikrotik %s could not save the numbers of identical rules: %s", self.host, error)
+            return
+        self._rule_numbers_unwritten = False
+
+    def _number_identical_rules(self, key: str) -> list[str]:
+        """Number the rules of a store that share a reference; return those references."""
+        return _disambiguate_uniq_ids(self.ds[key], self._get_stale_counters(key), self._rule_numbers.setdefault(key, {}))
+
+    DUPLICATE_RULES_ISSUE_ID = "duplicate_rules"
+
+    # The menu each rule store is read from, as the user finds it on the router.
+    _RULE_MENUS = {
+        "nat": "/ip/firewall/nat",
+        "mangle": "/ip/firewall/mangle",
+        "routing_rules": "/routing/rule",
+        "filter": "/ip/firewall/filter",
+        "raw": "/ip/firewall/raw",
+        "queue": "/queue/simple",
+        **{store: menu for store, (menu, _extras) in _IPV6_FIREWALL_MENUS.items()},
+    }
+
+    def _check_duplicate_rules(self) -> None:
+        """Tell the user while rules exist that only a number keeps apart.
+
+        The number is kept by the RouterOS id of the rule, which is all
+        there is to go by: the rules are identical. A router that hands out
+        new ids, after a reset for one, leaves nothing to tell them apart.
+        Distinct comments do, and that is the user's to do.
+        """
+        menus = []
+        for store, menu in self._RULE_MENUS.items():
+            stale = self._get_stale_counters(store)
+            rows = self.ds.get(store, {})
+            if any(uid in rows and uid not in stale for held in self._rule_numbers.get(store, {}).values() for uid in held):
+                menus.append(menu)
+        issue_id = self._issue_id(self.DUPLICATE_RULES_ISSUE_ID)
+        if not menus:
+            async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=IssueSeverity.WARNING,
+            translation_key="duplicate_rules",
+            translation_placeholders={"host": self.host, "menus": ", ".join(menus)},
+        )
 
     def _get_stale_counters(self, key: str) -> dict:
         """Get or create stale counter dict for a data path."""
@@ -1004,6 +1469,22 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     def option_sensor_raw(self):
         """Config entry option to create firewall Raw rule switches."""
         return self.config_entry.options.get(CONF_SENSOR_RAW, DEFAULT_SENSOR_RAW)
+
+    # ---------------------------
+    #   option_sensor_interface_lists
+    # ---------------------------
+    @property
+    def option_sensor_interface_lists(self):
+        """Config entry option to create interface list member switches."""
+        return self.config_entry.options.get(CONF_SENSOR_INTERFACE_LISTS, DEFAULT_SENSOR_INTERFACE_LISTS)
+
+    # ---------------------------
+    #   option_sensor_ipv6_firewall
+    # ---------------------------
+    @property
+    def option_sensor_ipv6_firewall(self):
+        """Config entry option to create IPv6 firewall rule switches."""
+        return self.config_entry.options.get(CONF_SENSOR_IPV6_FIREWALL, DEFAULT_SENSOR_IPV6_FIREWALL)
 
     # ---------------------------
     #   option_sensor_routes
@@ -1215,6 +1696,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         """Update Mikrotik data"""
         _cycle_start = datetime.now()
         _LOGGER.debug("Mikrotik %s starting data update cycle", self.host)
+        await self._async_load_rule_numbers()
         # Fetch resource once per cycle, up front, so it is fresh every cycle
         # and already populated before get_system_routerboard (which reads its
         # board-name) runs inside the hardware-info block below.
@@ -1246,7 +1728,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                     async_create_issue(
                         self.hass,
                         DOMAIN,
-                        "wrong_credentials",
+                        self._issue_id("wrong_credentials"),
                         is_fixable=False,
                         severity=IssueSeverity.ERROR,
                         translation_key="wrong_credentials",
@@ -1256,7 +1738,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                     async_create_issue(
                         self.hass,
                         DOMAIN,
-                        "ssl_error",
+                        self._issue_id("ssl_error"),
                         is_fixable=False,
                         severity=IssueSeverity.ERROR,
                         translation_key="ssl_error",
@@ -1268,14 +1750,15 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
 
             if self.api.connected():
                 self.last_hwinfo_update = datetime.now().replace(microsecond=0)
-                async_delete_issue(self.hass, DOMAIN, "wrong_credentials")
-                async_delete_issue(self.hass, DOMAIN, "ssl_error")
+                async_delete_issue(self.hass, DOMAIN, self._issue_id("wrong_credentials"))
+                async_delete_issue(self.hass, DOMAIN, self._issue_id("ssl_error"))
+                self._delete_legacy_issues()
                 missing = self.ds.get("access_missing", [])
                 if missing:
                     async_create_issue(
                         self.hass,
                         DOMAIN,
-                        "insufficient_permissions",
+                        self._issue_id("insufficient_permissions"),
                         is_fixable=False,
                         severity=IssueSeverity.WARNING,
                         translation_key="insufficient_permissions",
@@ -1286,7 +1769,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                         },
                     )
                 else:
-                    async_delete_issue(self.hass, DOMAIN, "insufficient_permissions")
+                    async_delete_issue(self.hass, DOMAIN, self._issue_id("insufficient_permissions"))
 
         if self.api.connected():
             await self.hass.async_add_executor_job(self.get_system_health)
@@ -1367,6 +1850,12 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         if self.api.connected() and self.option_sensor_raw:
             await self.hass.async_add_executor_job(self.get_raw)
 
+        if self.api.connected() and self.option_sensor_ipv6_firewall:
+            await self.hass.async_add_executor_job(self.get_ipv6_firewall)
+
+        if self.api.connected() and self.option_sensor_interface_lists:
+            await self.hass.async_add_executor_job(self.get_interface_list_members)
+
         if self.api.connected() and self.option_sensor_routes:
             await self.hass.async_add_executor_job(self.get_route)
             if not self._routes_restored:
@@ -1425,6 +1914,9 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self._decode_text_fields()
         self._check_encoding_entity_ids()
         self._migrate_rule_unique_ids()
+        self._follow_rule_references()
+        self._check_duplicate_rules()
+        self._save_rule_numbers()
         self._refresh_core_device_sw_version()
         async_dispatcher_send(self.hass, f"update_sensors_{self.config_entry.entry_id}", self)
         return self.ds
@@ -1447,6 +1939,11 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         "mangle": ("comment",),
         "filter": ("comment",),
         "raw": ("comment",),
+        "ipv6_filter": ("comment",),
+        "ipv6_raw": ("comment",),
+        "ipv6_nat": ("comment",),
+        "ipv6_mangle": ("comment",),
+        "interface_list_member": ("comment", "list", "interface"),
         "route": ("comment",),
         "routing_rules": ("comment",),
         "host": ("host-name",),
@@ -1499,6 +1996,13 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                 if field not in entry:
                     continue
                 raw = entry[field]
+                # Already decoded in this cycle, by the reader of the store:
+                # the text is what the kept original decodes to. Decoding it
+                # again would treat readable text as bytes of the fallback
+                # codepage and damage it.
+                kept = entry.get(f"{field}{RAW_SUFFIX}")
+                if kept is not None and raw == self._decode_text(kept):
+                    continue
                 decoded = self._decode_text(raw)
                 entry[field] = decoded
                 if isinstance(raw, str) and raw != decoded:
@@ -1672,6 +2176,26 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
             return ""
         return groups.pop()
 
+    # Repair issues that used to share one id across every config entry. With
+    # two routers, one entry's update deleted or overwrote the other's issue.
+    _LEGACY_ISSUE_IDS = ("wrong_credentials", "ssl_error", "insufficient_permissions")
+
+    def _issue_id(self, key: str) -> str:
+        """Return the repair issue id of this config entry for ``key``."""
+        return f"{key}_{self.config_entry.entry_id}"
+
+    def _delete_legacy_issues(self) -> None:
+        """Drop issues raised under the old id shared by all config entries."""
+        if self._legacy_issues_deleted:
+            return
+        self._legacy_issues_deleted = True
+        for issue_id in self._LEGACY_ISSUE_IDS:
+            async_delete_issue(self.hass, DOMAIN, issue_id)
+
+    def _has_access(self, *policies: str) -> bool:
+        """Return True when the account holds every one of ``policies``."""
+        return all(policy in self.ds["access"] for policy in policies)
+
     # ---------------------------
     #   get_access
     # ---------------------------
@@ -1720,7 +2244,12 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                 username,
             )
 
-        required = ("write", "policy", "reboot", "test")
+        # write: switches, selects and buttons; write + policy: the firmware
+        # update check; reboot: reboot/shutdown and installing updates; test:
+        # pinging tracked hosts, so only when host tracking is enabled.
+        required = ["write", "policy", "reboot"]
+        if self.option_track_network_hosts:
+            required.append("test")
         missing = [p for p in required if p not in self.ds["access"]]
         self.ds["access_missing"] = missing
 
@@ -1936,6 +2465,8 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         if "sfp-shutdown-temperature" in vals and vals["sfp-shutdown-temperature"] != "":
             monitor_vals = [
                 {"name": "status", "default": "unknown"},
+                {"name": "rate", "default": "unknown"},
+                {"name": "full-duplex", "default": "unknown"},
                 {"name": "auto-negotiation", "default": "unknown"},
                 {"name": "advertising", "default": "unknown"},
                 {"name": "link-partner-advertising", "default": "unknown"},
@@ -2068,9 +2599,13 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     # ---------------------------
     def get_nat(self) -> None:
         """Get NAT data from Mikrotik"""
+        rows = self.api.query("/ip/firewall/nat")
+        if rows is None:
+            # A failed read leaves the rules as they are; see _get_ipv6_rules.
+            return
         self.ds["nat"] = parse_api(
             data=self.ds["nat"],
-            source=self.api.query("/ip/firewall/nat"),
+            source=rows,
             key=".id",
             vals=[
                 {"name": ".id"},
@@ -2118,18 +2653,35 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                     {"key": "dst-port"},
                 ],
             ],
-            only=[{"key": "action", "value": "dst-nat"}],
+            only=[{"key": "action", "value": _NAT_SWITCH_ACTIONS}],
             prune_stale=True,
             stale_counters=self._get_stale_counters("nat"),
         )
+
+        # A dst-nat rule keeps the name it always had. The other actions carry
+        # theirs in the name, so a redirect of a port reads apart from a
+        # dst-nat of the same port.
+        for vals in self.ds["nat"].values():
+            action = vals.get("action", "dst-nat")
+            name = str(vals.get("name", ""))
+            if action != "dst-nat" and not name.startswith(f"{action},"):
+                vals["name"] = f"{action},{name}"
 
         # Handle duplicate NAT entries - suffix uniq-id with RouterOS ID to keep all rules
         for uid in self.ds["nat"]:
             self.ds["nat"][uid]["comment"] = str(self.ds["nat"][uid]["comment"])
         self._decode_store("nat")
         _prefer_comment_uniq_id(self.ds["nat"], self._get_stale_counters("nat"))
+        # The comment alone is the reference of a dst-nat rule, and switches
+        # are registered under it. A rule of another action that shares the
+        # comment must not collide with it, so its reference names the action.
+        for uid, vals in self.ds["nat"].items():
+            action = vals.get("action", "dst-nat")
+            comment = str(vals.get("comment", "")).strip()
+            if action != "dst-nat" and comment and uid not in self._get_stale_counters("nat"):
+                vals["uniq-id"] = f"{action},{comment}"
 
-        for tmp_name in _disambiguate_uniq_ids(self.ds["nat"], self._get_stale_counters("nat")):
+        for tmp_name in self._number_identical_rules("nat"):
             if tmp_name not in self.nat_removed:
                 self.nat_removed[tmp_name] = 1
                 _LOGGER.info(
@@ -2143,9 +2695,13 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     # ---------------------------
     def get_mangle(self) -> None:
         """Get Mangle data from Mikrotik"""
+        rows = self.api.query("/ip/firewall/mangle")
+        if rows is None:
+            # A failed read leaves the rules as they are; see _get_ipv6_rules.
+            return
         self.ds["mangle"] = parse_api(
             data=self.ds["mangle"],
-            source=self.api.query("/ip/firewall/mangle"),
+            source=rows,
             key=".id",
             vals=[
                 {"name": ".id"},
@@ -2214,7 +2770,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self._decode_store("mangle")
         _prefer_comment_uniq_id(self.ds["mangle"], self._get_stale_counters("mangle"))
 
-        for tmp_name in _disambiguate_uniq_ids(self.ds["mangle"], self._get_stale_counters("mangle")):
+        for tmp_name in self._number_identical_rules("mangle"):
             if tmp_name not in self.mangle_removed:
                 self.mangle_removed[tmp_name] = 1
                 _LOGGER.info(
@@ -2229,9 +2785,13 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     def get_routing_rules(self) -> None:
         """Get Routing Rules data from Mikrotik"""
         _LOGGER.debug("Mikrotik %s fetching routing rules", self.host)
+        rows = self.api.query("/routing/rule")
+        if rows is None:
+            # A failed read leaves the rules as they are; see _get_ipv6_rules.
+            return
         self.ds["routing_rules"] = parse_api(
             data=self.ds["routing_rules"],
-            source=self.api.query("/routing/rule"),
+            source=rows,
             key=".id",
             vals=[
                 {"name": ".id"},
@@ -2290,7 +2850,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self._decode_store("routing_rules")
         _prefer_comment_uniq_id(self.ds["routing_rules"], self._get_stale_counters("routing_rules"))
 
-        for tmp_name in _disambiguate_uniq_ids(self.ds["routing_rules"], self._get_stale_counters("routing_rules")):
+        for tmp_name in self._number_identical_rules("routing_rules"):
             if tmp_name not in self.routing_rules_removed:
                 self.routing_rules_removed[tmp_name] = 1
                 _LOGGER.info(
@@ -2428,17 +2988,21 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
             count = seen_per_iface.get(ref, 0) + 1
             seen_per_iface[ref] = count
             entry["uid-ref"] = ref if count == 1 else f"{ref}-{count}"
-            # RouterOS 7.23 dropped the "status" text in favour of a "stopped"
-            # flag, and like other RouterOS flags it is only present when set:
-            # a stopped container reports stopped=true while a running one
-            # omits the key entirely (verified live on 7.23.3). Map the new
-            # schema onto the old one so everything downstream keeps working
-            # on both generations.
+            # RouterOS 7.23 dropped the "status" text in favour of flags, and
+            # like other RouterOS flags each is only present while set. 7.23.3
+            # sends stopped=true for a stopped container and nothing for a
+            # running one; 7.25 names every state: running, stopped, and
+            # and the steps in between (all read live on 7.25.3). Map
+            # the flags onto the old text so everything downstream keeps
+            # working on every generation. No flag at all is the running
+            # container of 7.23.
             if not entry.get("status"):
-                stopped = str(entry.get("stopped", "")).lower() in ("true", "yes", "1")
-                entry["status"] = "stopped" if stopped else "running"
+                entry["status"] = next((text for flag, text in _CONTAINER_STATE_FLAGS if _flag_set(entry.get(flag))), "running")
             if not entry.get("repo") and entry.get("remote-image"):
                 entry["repo"] = entry["remote-image"]
+            # RouterOS 7.25 lists the mounts under "mount".
+            if not entry.get("mounts") and entry.get("mount"):
+                entry["mounts"] = entry["mount"]
 
         self.ds["containers"] = parse_api(
             data=self.ds["containers"],
@@ -2489,9 +3053,13 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     # ---------------------------
     def get_filter(self) -> None:
         """Get Filter data from Mikrotik"""
+        rows = self.api.query("/ip/firewall/filter")
+        if rows is None:
+            # A failed read leaves the rules as they are; see _get_ipv6_rules.
+            return
         self.ds["filter"] = parse_api(
             data=self.ds["filter"],
-            source=self.api.query("/ip/firewall/filter"),
+            source=rows,
             key=".id",
             vals=[
                 {"name": ".id"},
@@ -2579,7 +3147,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self._decode_store("filter")
         _prefer_comment_uniq_id(self.ds["filter"], self._get_stale_counters("filter"))
 
-        for tmp_name in _disambiguate_uniq_ids(self.ds["filter"], self._get_stale_counters("filter")):
+        for tmp_name in self._number_identical_rules("filter"):
             if tmp_name not in self.filter_removed:
                 self.filter_removed[tmp_name] = 1
                 _LOGGER.info(
@@ -2593,9 +3161,13 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     # ---------------------------
     def get_raw(self) -> None:
         """Get firewall Raw data from Mikrotik"""
+        rows = self.api.query("/ip/firewall/raw")
+        if rows is None:
+            # A failed read leaves the rules as they are; see _get_ipv6_rules.
+            return
         self.ds["raw"] = parse_api(
             data=self.ds["raw"],
-            source=self.api.query("/ip/firewall/raw"),
+            source=rows,
             key=".id",
             vals=[
                 {"name": ".id"},
@@ -2689,7 +3261,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         self._decode_store("raw")
         _prefer_comment_uniq_id(self.ds["raw"], self._get_stale_counters("raw"))
 
-        for tmp_name in _disambiguate_uniq_ids(self.ds["raw"], self._get_stale_counters("raw")):
+        for tmp_name in self._number_identical_rules("raw"):
             if tmp_name not in self.raw_removed:
                 self.raw_removed[tmp_name] = 1
                 _LOGGER.info(
@@ -2697,6 +3269,130 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                     self.host,
                     tmp_name,
                 )
+
+    # ---------------------------
+    #   get_ipv6_firewall
+    # ---------------------------
+    def get_ipv6_firewall(self) -> None:
+        """Get the IPv6 firewall rules of every menu from Mikrotik"""
+        for store, (path, extras) in _IPV6_FIREWALL_MENUS.items():
+            self._get_ipv6_rules(store, path, extras)
+
+    def _get_ipv6_rules(self, store: str, path: str, extras: tuple) -> None:
+        """Read one IPv6 firewall menu into its store.
+
+        A router without IPv6 support has no such menu: the read then comes
+        back as failed, and the store stays as it is, empty.
+        """
+        rows = self.api.query(path)
+        if rows is None:
+            # Nothing was read, so nothing is derived again either: the
+            # reference of a rule is rebuilt from fields only a read refreshes.
+            return
+        vals, val_proc = _ipv6_rule_spec(extras)
+        stale = self._get_stale_counters(store)
+        self.ds[store] = parse_api(
+            data=self.ds[store],
+            source=rows,
+            key=".id",
+            vals=vals,
+            val_proc=val_proc,
+            skip=[
+                {"name": "dynamic", "value": True},
+                {"name": "action", "value": "jump"},
+            ],
+            prune_stale=True,
+            stale_counters=stale,
+        )
+
+        # The reference starts out as the rule contents on every read, as it
+        # does for the IPv4 rules; the comment then takes over where there is
+        # one. Rows the read did not bring are left alone.
+        for row in rows:
+            rule = self.ds[store].get(row.get(".id"))
+            if rule is not None and row.get(".id") not in stale:
+                rule["uniq-id"] = _ipv6_rule_signature(row)
+        for rule in self.ds[store].values():
+            rule["comment"] = str(rule["comment"])
+        self._decode_store(store)
+        _prefer_comment_uniq_id(self.ds[store], stale)
+
+        for base in self._number_identical_rules(store):
+            if (store, base) not in self.ipv6_firewall_removed:
+                self.ipv6_firewall_removed.add((store, base))
+                _LOGGER.info(
+                    "Mikrotik %s duplicate rule '%s' in %s, a suffix was added to keep both entities. Add unique comments to the rules to remove this warning.",
+                    self.host,
+                    base,
+                    path,
+                )
+
+    # ---------------------------
+    #   get_interface_list_members
+    # ---------------------------
+    def get_interface_list_members(self) -> None:
+        """Get the members of the interface lists from Mikrotik.
+
+        A member is one interface in one list, and the router holds each pair
+        at most once, so the pair is what a member is: the store is keyed by
+        it. The RouterOS id of a member changes when it is removed and added
+        again, and stays when the member is moved to another list; the key
+        follows the pair in both cases, so an entity never ends up on a
+        member it was not created for.
+
+        The key ends in a short hash of the exact pair. The entity id is a
+        slug of the key, and a slug alone cannot keep pairs apart: "LAN guest"
+        with "wifi" reads like "LAN" with "guest wifi", "WAN" like "wan". With
+        the hash every pair has an id of its own, the same whichever other
+        members exist. It is taken from the names as the router sends them,
+        so the text encoding option does not change it either.
+        """
+        store = "interface_list_member"
+        rows = self.api.query("/interface/list/member")
+        if rows is None:
+            return
+        members = []
+        for row in rows:
+            # A name that looks like a number or a flag arrives as one.
+            list_name, interface = str(row.get("list", "")), str(row.get("interface", ""))
+            if not list_name or not interface:
+                continue
+            pair = hashlib.sha1(f"{list_name}\x00{interface}".encode("utf-8", "surrogateescape"), usedforsecurity=False).hexdigest()[:8]
+            members.append({**row, "list": list_name, "interface": interface, "member": f"{list_name} {interface} {pair}"})
+
+        stale = self._get_stale_counters(store)
+        self.ds[store] = parse_api(
+            data=self.ds[store],
+            source=members,
+            key="member",
+            vals=[
+                {"name": "member"},
+                {"name": ".id"},
+                {"name": "list"},
+                {"name": "interface"},
+                {"name": "comment"},
+                {"name": "enabled", "source": "disabled", "type": "bool", "reverse": True, "default": False},
+            ],
+            # Members the router adds by itself cannot be switched.
+            skip=[{"name": "dynamic", "value": True}],
+            prune_stale=True,
+            stale_counters=stale,
+        )
+
+        # A member that is gone stays for a few reads, in case the read was
+        # incomplete. When its RouterOS id has moved on to a live member, it
+        # was moved to another list, and the old pair is gone for certain.
+        live_ids = {member[".id"] for key, member in self.ds[store].items() if key not in stale}
+        for key in [key for key in stale if key in self.ds[store] and self.ds[store][key][".id"] in live_ids]:
+            del self.ds[store][key]
+            del stale[key]
+
+        for key, member in self.ds[store].items():
+            member["comment"] = str(member["comment"])
+            member["uniq-id"] = key
+        self._decode_store(store)
+        for member in self.ds[store].values():
+            member["name"] = f"{member['list']} {member['interface']}"
 
     # ---------------------------
     #   get_route
@@ -3075,7 +3771,10 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                 {"name": "interval"},
                 {"name": "port"},
                 {"name": "http-codes"},
-                {"name": "status", "type": "bool", "default": "unknown"},
+                # A probe that has not run yet, for the first five minutes
+                # after a reboot by default, reports "unknown". That is neither
+                # up nor down, and a text default would read as up.
+                {"name": "status", "type": "bool", "default": None},
                 {"name": "comment"},
                 {"name": "since"},
                 {"name": "loss-percent", "convert": "int"},
@@ -3119,18 +3818,14 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
                 ],
             )
 
-            if "write" not in self.ds["access"] or "policy" not in self.ds["access"] or "reboot" not in self.ds["access"]:
-                self.ds["routerboard"].pop("current-firmware")
-                self.ds["routerboard"].pop("upgrade-firmware")
-
     # ---------------------------
     #   get_system_health
     # ---------------------------
     def get_system_health(self) -> None:
-        """Get routerboard data from Mikrotik"""
-        if "write" not in self.ds["access"] or "policy" not in self.ds["access"] or "reboot" not in self.ds["access"]:
-            return
+        """Get system health data from Mikrotik
 
+        /system/health is a plain read, the read policy is enough for it.
+        """
         if 0 < self.major_fw_version >= 7:
             self.ds["health7"] = parse_api(
                 data=self.ds["health7"],
@@ -3192,11 +3887,17 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     #   get_firmware_update
     # ---------------------------
     def get_firmware_update(self) -> None:
-        """Check for firmware update on Mikrotik"""
-        if "write" not in self.ds["access"] or "policy" not in self.ds["access"] or "reboot" not in self.ds["access"]:
-            return
+        """Check for firmware update on Mikrotik
 
-        self.execute("/system/package/update", "check-for-updates", None, None, {"duration": 10})
+        Reading /system/package/update needs only the read policy, and it is
+        also where the RouterOS version comes from, which decides what else
+        the router is asked (v7 wifi, WireGuard, containers, health). Only the
+        check-for-updates command needs more: RouterOS refuses it unless the
+        account has both write and policy. Without them the last result the
+        router holds is shown instead of a fresh one.
+        """
+        if self._has_access("write", "policy"):
+            self.execute("/system/package/update", "check-for-updates", None, None, {"duration": 10})
         self.ds["fw-update"] = parse_api(
             data=self.ds["fw-update"],
             source=self.api.query("/system/package/update"),
@@ -3347,9 +4048,16 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
     # ---------------------------
     def get_environment(self) -> None:
         """Get list of all environment variables from Mikrotik"""
+        rows = self.api.query("/system/script/environment")
+        if rows:
+            # The output of a script run passes through a variable for a
+            # moment; it is not one of the user's and gets no sensor.
+            # Filtered in place: the rows remember their menu, which is what
+            # keeps the values out of the debug log.
+            rows[:] = [row for row in rows if not str(row.get("name", "")).startswith(SCRIPT_OUTPUT_VARIABLE)]
         self.ds["environment"] = parse_api(
             data=self.ds["environment"],
-            source=self.api.query("/system/script/environment"),
+            source=rows,
             key="name",
             vals=[
                 {"name": "name"},
@@ -3411,8 +4119,17 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
             stale_counters=self._get_stale_counters("queue"),
         )
 
+        stale = self._get_stale_counters("queue")
         for uid, vals in self.ds["queue"].items():
             _split_queue_fields(self.ds["queue"][uid], vals)
+            # The reference starts out as the queue name on every read, as it
+            # does from the contents for a firewall rule, and the comment then
+            # takes over where there is one. Kept from the first read, it
+            # would still be the old comment after the comment was removed,
+            # until a restart changed it and the entity with it. A row the
+            # read did not bring keeps what it had.
+            if uid not in stale:
+                vals["uniq-id"] = vals["name"]
 
         self._dedupe_queue_uniq_ids()
 
@@ -3420,7 +4137,7 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
         """Add a stable suffix to uniq-id when multiple queues share a name."""
         self._decode_store("queue")
         _prefer_comment_uniq_id(self.ds["queue"], self._get_stale_counters("queue"))
-        for tmp_name in _disambiguate_uniq_ids(self.ds["queue"], self._get_stale_counters("queue")):
+        for tmp_name in self._number_identical_rules("queue"):
             if tmp_name not in self.queue_removed:
                 self.queue_removed[tmp_name] = 1
                 _LOGGER.info(
@@ -4153,6 +4870,21 @@ class MikrotikCoordinator(DataUpdateCoordinator[None]):
 
         existing = self.api.query(PATH_IP_KID_CONTROL) or []
         if any(p.get("name") == self._HA_MONITORING_PROFILE for p in existing):
+            return
+
+        # The router refuses the add without the write policy. Asking again
+        # on every update would only fill the log, so say once what is
+        # missing and how to create the profile by hand; it is picked up as
+        # soon as it exists.
+        if not self._has_access("write"):
+            if not self._kid_control_profile_reported:
+                self._kid_control_profile_reported = True
+                _LOGGER.warning(
+                    "Mikrotik %s: Client traffic sensors need the kid-control profile '%s', and the account has no write policy to create it. Create it on the router: /ip/kid-control/add name=%s mon=0s-1d tue=0s-1d wed=0s-1d thu=0s-1d fri=0s-1d sat=0s-1d sun=0s-1d",
+                    self.host,
+                    self._HA_MONITORING_PROFILE,
+                    self._HA_MONITORING_PROFILE,
+                )
             return
 
         success = self.api.execute(

@@ -65,7 +65,9 @@
           "sensor_containers": "Czujniki kontenerów",
           "sensor_environment": "Czujniki zmiennych środowiskowych",
           "sensor_filter": "Przełączniki filtrów",
+          "sensor_interface_lists": "Przełączniki członków list interfejsów",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Przełączniki zapory IPv6",
           "sensor_kidcontrol": "Kontrola rodzicielska",
           "sensor_lte": "Czujniki modemu LTE / 5G",
           "sensor_mangle": "Przełączniki Mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "Czujnik i przełącznik na kontener do monitorowania oraz uruchamiania/zatrzymywania kontenerów Docker.",
           "sensor_environment": "Czujniki zmiennych środowiskowych RouterOS.",
           "sensor_filter": "Przełącznik na regułę Filter do włączania/wyłączania reguł zapory z HA. Uwaga: tworzy jedną encję na regułę filtra.",
+          "sensor_interface_lists": "Przełącznik na członka listy interfejsów do włączania/wyłączania członka z HA. Uwaga: tworzy jedną encję na członka listy interfejsów.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Przełącznik na regułę zapory IPv6 (filter, raw, NAT i mangle) do włączania/wyłączania reguły z HA. Uwaga: tworzy jedną encję na regułę zapory IPv6.",
           "sensor_kidcontrol": "Przełączniki dla profili urządzeń Kid Control (wstrzymanie/wznowienie dostępu do internetu).",
           "sensor_lte": "Czujniki dla każdego modemu LTE lub 5G: operator, technologia dostępu, poziomy sygnału (RSSI, RSRP, RSRQ, SINR, CQI) i pasma. Jedno dodatkowe zapytanie na modem w każdym cyklu; router bez modemu nie jest odpytywany.",
           "sensor_mangle": "Przełącznik na regułę Mangle do włączania/wyłączania reguł oznaczania pakietów z HA. Uwaga: tworzy jedną encję na regułę Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Czujniki kontenerów",
           "sensor_environment": "Czujniki zmiennych środowiskowych",
           "sensor_filter": "Przełączniki filtrów",
+          "sensor_interface_lists": "Przełączniki członków list interfejsów",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Przełączniki zapory IPv6",
           "sensor_kidcontrol": "Kontrola rodzicielska",
           "sensor_lte": "Czujniki modemu LTE / 5G",
           "sensor_mangle": "Przełączniki Mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "Czujnik i przełącznik na kontener do monitorowania oraz uruchamiania/zatrzymywania kontenerów Docker.",
           "sensor_environment": "Czujniki zmiennych środowiskowych RouterOS.",
           "sensor_filter": "Przełącznik na regułę Filter do włączania/wyłączania reguł zapory z HA. Uwaga: tworzy jedną encję na regułę filtra.",
+          "sensor_interface_lists": "Przełącznik na członka listy interfejsów do włączania/wyłączania członka z HA. Uwaga: tworzy jedną encję na członka listy interfejsów.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Przełącznik na regułę zapory IPv6 (filter, raw, NAT i mangle) do włączania/wyłączania reguły z HA. Uwaga: tworzy jedną encję na regułę zapory IPv6.",
           "sensor_kidcontrol": "Przełączniki dla profili urządzeń Kid Control (wstrzymanie/wznowienie dostępu do internetu).",
           "sensor_lte": "Czujniki dla każdego modemu LTE lub 5G: operator, technologia dostępu, poziomy sygnału (RSSI, RSRP, RSRQ, SINR, CQI) i pasma. Jedno dodatkowe zapytanie na modem w każdym cyklu; router bez modemu nie jest odpytywany.",
           "sensor_mangle": "Przełącznik na regułę Mangle do włączania/wyłączania reguł oznaczania pakietów z HA. Uwaga: tworzy jedną encję na regułę Mangle.",
@@ -249,6 +257,10 @@
       "title": "Niewystarczające uprawnienia API dla {host}",
       "description": "Użytkownik RouterOS **{username}** na routerze **{host}** nie ma następujących uprawnień: **{missing}**.\n\nNiektóre funkcje integracji nie będą działać (przełączniki, przycisk restartu, automatyczna konfiguracja Kid Control). Aby to naprawić, dodaj brakujące zasady do grupy użytkownika na routerze:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Reguły na {host}, których nie da się odróżnić",
+      "description": "Router **{host}** ma w **{menus}** reguły, które są identyczne albo mają ten sam komentarz. Home Assistant może odróżnić ich przełączniki tylko numerem, który odpowiada kolejności, w jakiej reguły zostały zauważone po raz pierwszy.\n\nNumer pozostaje przy swojej regule, także po ponownym uruchomieniu Home Assistant. Przełącznik może zacząć sterować inną regułą tylko wtedy, gdy reguły zostaną utworzone na routerze od nowa, na przykład po zresetowaniu konfiguracji lub przywróceniu kopii zapasowej, albo gdy zapisane numery zostaną utracone.\n\nNadaj każdej z tych reguł własny komentarz na routerze. Przełączniki pozostaną wtedy przy swoich regułach, a ten komunikat zniknie."
+    },
     "encoding_entity_ids": {
       "title": "Identyfikatory encji nadal zawierają nieczytelny tekst ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} odrzucił zmianę {target}. Powód podany przez router jest w dzienniku."

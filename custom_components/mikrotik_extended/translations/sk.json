@@ -65,7 +65,9 @@
           "sensor_containers": "Senzory kontajnerov",
           "sensor_environment": "Senzory prostredia",
           "sensor_filter": "Prepínače filtrov",
+          "sensor_interface_lists": "Prepínače členov zoznamov rozhraní",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Prepínače firewallu IPv6",
           "sensor_kidcontrol": "Rodičovská kontrola",
           "sensor_lte": "Senzory modemu LTE / 5G",
           "sensor_mangle": "Prepínače Mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "Senzor a spínač na kontajner pre monitorovanie a spúšťanie/zastavovanie Docker kontajnerov.",
           "sensor_environment": "Senzory premenných prostredia RouterOS.",
           "sensor_filter": "Spínač na pravidlo Filter pre povolenie/zakázanie pravidiel firewallu z HA. Upozornenie: vytvorí jednu entitu na každé pravidlo filtra.",
+          "sensor_interface_lists": "Spínač na člena zoznamu rozhraní pre povolenie/zakázanie člena z HA. Upozornenie: vytvorí jednu entitu na každého člena zoznamu rozhraní.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Spínač na pravidlo firewallu IPv6 (filter, raw, NAT a mangle) pre povolenie/zakázanie pravidla z HA. Upozornenie: vytvorí jednu entitu na každé pravidlo firewallu IPv6.",
           "sensor_kidcontrol": "Spínače pre profily zariadení Kid Control (pozastavenie/obnovenie prístupu na internet).",
           "sensor_lte": "Senzory pre každý modem LTE alebo 5G: operátor, technológia pripojenia, úrovne signálu (RSSI, RSRP, RSRQ, SINR, CQI) a pásma. Jeden dopyt navyše na modem pri každom cykle; router bez modemu sa nedopytuje.",
           "sensor_mangle": "Spínač na pravidlo Mangle pre povolenie/zakázanie pravidiel označovania paketov z HA. Upozornenie: vytvorí jednu entitu na každé pravidlo Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Senzory kontajnerov",
           "sensor_environment": "Senzory prostredia",
           "sensor_filter": "Prepínače filtrov",
+          "sensor_interface_lists": "Prepínače členov zoznamov rozhraní",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "Prepínače firewallu IPv6",
           "sensor_kidcontrol": "Rodičovská kontrola",
           "sensor_lte": "Senzory modemu LTE / 5G",
           "sensor_mangle": "Prepínače Mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "Senzor a spínač na kontajner pre monitorovanie a spúšťanie/zastavovanie Docker kontajnerov.",
           "sensor_environment": "Senzory premenných prostredia RouterOS.",
           "sensor_filter": "Spínač na pravidlo Filter pre povolenie/zakázanie pravidiel firewallu z HA. Upozornenie: vytvorí jednu entitu na každé pravidlo filtra.",
+          "sensor_interface_lists": "Spínač na člena zoznamu rozhraní pre povolenie/zakázanie člena z HA. Upozornenie: vytvorí jednu entitu na každého člena zoznamu rozhraní.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Spínač na pravidlo firewallu IPv6 (filter, raw, NAT a mangle) pre povolenie/zakázanie pravidla z HA. Upozornenie: vytvorí jednu entitu na každé pravidlo firewallu IPv6.",
           "sensor_kidcontrol": "Spínače pre profily zariadení Kid Control (pozastavenie/obnovenie prístupu na internet).",
           "sensor_lte": "Senzory pre každý modem LTE alebo 5G: operátor, technológia pripojenia, úrovne signálu (RSSI, RSRP, RSRQ, SINR, CQI) a pásma. Jeden dopyt navyše na modem pri každom cykle; router bez modemu sa nedopytuje.",
           "sensor_mangle": "Spínač na pravidlo Mangle pre povolenie/zakázanie pravidiel označovania paketov z HA. Upozornenie: vytvorí jednu entitu na každé pravidlo Mangle.",
@@ -249,6 +257,10 @@
       "title": "Nedostatočné oprávnenia API pre {host}",
       "description": "Používateľ RouterOS **{username}** na smerovači **{host}** nemá nasledujúce oprávnenia: **{missing}**.\n\nNiektoré funkcie integrácie nebudú fungovať (prepínače, tlačidlo reštartu, automatické nastavenie Kid Control). Ak to chcete opraviť, pridajte chýbajúce zásady do skupiny používateľa na smerovači:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "Pravidlá na {host}, ktoré sa nedajú rozlíšiť",
+      "description": "Smerovač **{host}** má v **{menus}** pravidlá, ktoré sú zhodné alebo majú rovnaký komentár. Home Assistant dokáže ich prepínače rozlíšiť len číslom, ktoré zodpovedá poradiu, v akom pravidlá prvýkrát uvidel.\n\nČíslo zostáva pri svojom pravidle aj po reštarte Home Assistant. Prepínač môže začať ovládať iné pravidlo iba vtedy, keď sa pravidlá na smerovači vytvoria nanovo, napríklad po resete konfigurácie alebo obnovení zálohy, alebo keď sa uložené čísla stratia.\n\nDajte každému z týchto pravidiel na smerovači vlastný komentár. Prepínače potom zostanú pri svojich pravidlách a táto správa zmizne."
+    },
     "encoding_entity_ids": {
       "title": "ID entít stále obsahujú nečitateľný text ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} odmietol zmenu {target}. Dôvod routera je v logu."

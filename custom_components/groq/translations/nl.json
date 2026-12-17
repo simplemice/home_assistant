@@ -47,35 +47,25 @@
             "wrong_api_key": "Ongeldige API-sleutel. Voer een geldige API-sleutel in.",
             "invalid_url": "Ongeldige URL. Voer een geldige URL in.",
             "invalid_enabled_features": "Een of meer geselecteerde functies worden niet ondersteund.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "Het geselecteerde model ondersteunt geen redeneeropties.",
-            "unsupported_prompt_caching_model": "Het geselecteerde model ondersteunt geen lokale responscaching.",
-            "unsupported_structured_outputs_model": "Het geselecteerde model ondersteunt geen gestructureerde uitvoer.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "Extra opties voor de hoofdtekst van verzoeken kunnen het model, de berichten of de stream niet overschrijven. Gebruik in plaats daarvan de speciale velden.",
-            "max_completion_tokens_exceeded": "Het geselecteerde model ondersteunt niet zoveel maximale voltooiingstokens.",
-            "invalid_voice": "De geselecteerde voice is niet beschikbaar voor het geselecteerde model.",
-            "select_voice_for_model": "Selecteer een stem voor het geselecteerde model.",
             "required": "Dit veld is verplicht.",
             "unknown": "Onverwachte fout bij het valideren van de API-sleutel. Probeer het opnieuw.",
-            "unknown_error": "Onverwachte fout — probeer het opnieuw.",
-            "ffmpeg_required": "Installeer ffmpeg om deze optie in te schakelen.",
-            "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Onverwachte fout — probeer het opnieuw."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Kan geen verbinding maken met Groq. Controleer uw netwerkverbinding en probeer het opnieuw.",
+            "duplicate_api_key": "Een ander Groq-account gebruikt deze API-sleutel al.",
+            "invalid_auth": "Ongeldige Groq API-sleutel. Voer een geldige sleutel in.",
+            "unknown": "Onverwachte fout bij het valideren van de API-sleutel. Probeer het opnieuw."
+        },
         "step": {
             "init": {
                 "title": "Groq-opties configureren",
                 "data": {
-                    "api_key": "Groq API-toets"
+                    "api_key": "Groq API-toets",
+                    "reset_sample_rate": "Standaard samplefrequentie gebruiken",
+                    "reset_speed": "Standaardsnelheid gebruiken"
                 },
                 "data_description": {
                     "api_key": "Optionele vervangende API-sleutel voor dit Groq-account."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "Dit Groq-account heeft geen actieve modellen die bij deze dienst passen. Controleer de modeltoegang in de Groq-console en probeer het opnieuw.",
                 "model_unavailable": "Het geselecteerde model is niet meer beschikbaar voor deze dienst. Start de configuratie opnieuw en kies een beschikbaar model."
             },
+            "error": {
+                "invalid_response_format": "Ongeldige antwoordindeling.",
+                "unsupported_reasoning_model": "Het geselecteerde model ondersteunt geen redeneeropties.",
+                "unsupported_prompt_caching_model": "Het geselecteerde model ondersteunt geen lokale responscaching.",
+                "unsupported_structured_outputs_model": "Het geselecteerde model ondersteunt geen gestructureerde uitvoer.",
+                "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "Extra opties voor de hoofdtekst van verzoeken kunnen het model, de berichten of de stream niet overschrijven. Gebruik in plaats daarvan de speciale velden.",
+                "max_completion_tokens_exceeded": "Het geselecteerde model ondersteunt niet zoveel maximale voltooiingstokens.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "Voor zoeken op internet is een ondersteund GPT-OSS-model vereist.",
+                "browser_search_structured_output": "Zoeken op internet kan niet worden gecombineerd met gestructureerde antwoorden.",
+                "invalid_reasoning_effort": "Kies een redeneerniveau dat het model ondersteunt of verwijder reasoning_effort uit de geavanceerde aanvraagopties."
+            },
             "step": {
                 "text_generation": {
                     "title": "Tekst genereren",
@@ -104,6 +109,7 @@
                         "model": "Model",
                         "system_prompt": "Systeemprompt",
                         "temperature": "Temperatuur",
+                        "reset_temperature": "Standaardtemperatuur gebruiken",
                         "advanced_options": "Aanvullende verzoekopties configureren",
                         "protect_free_tier": "Gratis Tier-bescherming",
                         "llm_hass_api": "Home Assistant LLM API"
@@ -115,29 +121,29 @@
                         "temperature": "Regelt de responsvariatie. Lagere waarden zijn voorspelbaarder; hogere waarden zijn creatiever.",
                         "advanced_options": "Opent aanvullende bedieningselementen voor minder gebruikelijke Groq-chatverzoekopties.",
                         "protect_free_tier": "Wanneer Groq meldt dat deze service een verzoek- of tokenlimiet heeft bereikt, pauzeert Home Assistant alleen deze service tot de resettijd van Groq voordat er meer verzoeken worden verzonden.",
-                        "llm_hass_api": "Home Assistant LLM APIs that this Assist agent may use for tool calls. Leave empty to disable Home Assistant tool access."
+                        "llm_hass_api": "Gebruik Device control voor gedeelde Assist-spraakconfiguraties. Gebruik Home Assistant (admin only) in een aparte agent voor beheerders. Als je beide sets selecteert, kunnen alleen beheerders de hele agent gebruiken. Laat het veld leeg om toegang tot Home Assistant-hulpmiddelen uit te schakelen."
                     }
                 },
                 "text_generation_advanced": {
                     "title": "Aanvullende opties voor tekstgeneratie",
                     "data": {
-                        "max_tokens": "Max. voltooiingstokens",
+                        "max_tokens": "Maximaal aantal uitvoertokens",
                         "top_p": "Top P",
                         "stop": "Stopsequenties",
-                        "seed": "Zaad",
+                        "seed": "Seed",
                         "service_tier": "Serviceniveau",
                         "stream": "Stream Assist-reacties",
                         "reasoning_effort": "Redeneringsinspanning",
                         "reasoning_format": "Redeneringsformaat",
                         "include_reasoning": "Geef een redenering",
                         "prompt_caching": "Lokale antwoordcache",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Gebruik gestructureerde uitvoer",
                         "schema_name": "Schemanaam",
                         "schema": "JSON schema",
                         "strict": "Strikte schemamodus",
                         "request_body_options": "Extra verzoekopbouwopties",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Standaardwaarden herstellen voor"
                     },
                     "data_description": {
                         "max_tokens": "Beperkt het aantal tokens dat Groq in het antwoord mag genereren.",
@@ -150,12 +156,11 @@
                         "reasoning_format": "Hoe ondersteunde redeneermodellen redeneerinhoud blootleggen.",
                         "include_reasoning": "Vraagt ​​om redeneerinhoud op ondersteunde modellen als er geen redeneerformaat is ingesteld.",
                         "prompt_caching": "Cachet lokaal overeenkomende Home Assistant-servicereacties voor ondersteunde modellen.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "Verzoekt JSON die het geconfigureerde schema volgt wanneer deze service wordt gebruikt voor het genereren van gegevens.",
                         "schema_name": "Een korte identificatie die samen met het schema naar Groq wordt verzonden.",
                         "schema": "JSON Schema-object verzonden als response_format.json_schema.schema.",
                         "strict": "Gebruikt Groq beperkte decodering wanneer het geselecteerde model strikt gestructureerde uitvoer ondersteunt.",
-                        "request_body_options": "JSON-object samengevoegd in de hoofdtekst van het chatvoltooiingsverzoek. Gebruik dit veld voor elke Groq-chat-create-body-optie die niet wordt weergegeven als een speciaal veld, inclusief citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "JSON-object samengevoegd in de hoofdtekst van het chatvoltooiingsverzoek. Gebruik dit veld voor elke Groq-chat-create-body-optie die niet wordt weergegeven als een speciaal veld, inclusief citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
@@ -183,7 +188,7 @@
                         "model": "Model",
                         "language": "Taal",
                         "prompt": "Woordenschat en context",
-                        "protect_free_tier": "Gratis Tier-bescherming"
+                        "protect_free_tier": "Bescherming van het gratis abonnement"
                     },
                     "data_description": {
                         "name": "Een beschrijvende naam voor dit exemplaar van de spraak-naar-tekst-service.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "Dit Groq-account heeft geen actieve modellen die bij deze dienst passen. Controleer de modeltoegang in de Groq-console en probeer het opnieuw.",
                 "model_unavailable": "Het geselecteerde model is niet meer beschikbaar voor deze dienst. Start de configuratie opnieuw en kies een beschikbaar model."
             },
+            "error": {
+                "invalid_response_format": "Ongeldige antwoordindeling.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "Ondersteunde samplefrequenties voor OGG (Hz) — 8000, 16000, 24000, 48000. Selecteer ‘Standaard samplefrequentie gebruiken’ om de overgenomen samplefrequentie te wissen.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "De geselecteerde voice is niet beschikbaar voor het geselecteerde model.",
+                "select_voice_for_model": "Selecteer een stem voor het geselecteerde model.",
+                "ffmpeg_required": "Installeer ffmpeg om deze optie in te schakelen."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Tekst-naar-spraak",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Gratis Tier-bescherming",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Standaard samplefrequentie gebruiken",
+                        "reset_speed": "Standaardsnelheid gebruiken"
                     },
                     "data_description": {
                         "name": "Een beschrijvende naam voor deze tekst-naar-spraak-service-instantie.",
@@ -254,13 +271,15 @@
                         "name": "Naam",
                         "model": "Model",
                         "system_prompt": "Systeemprompt",
-                        "protect_free_tier": "Gratis Tier-bescherming"
+                        "protect_free_tier": "Gratis Tier-bescherming",
+                        "prompt_caching": "Lokale antwoordcache"
                     },
                     "data_description": {
                         "name": "Een beschrijvende naam voor dit exemplaar van de Image Recognition-service.",
                         "model": "Het Groq vision-model dat wordt gebruikt om afbeeldingen te inspecteren.",
                         "system_prompt": "Optionele instructies die aangeven hoe afbeeldingsvragen worden beantwoord.",
-                        "protect_free_tier": "Wanneer Groq meldt dat deze service een verzoek- of tokenlimiet heeft bereikt, pauzeert Home Assistant alleen deze service tot de resettijd van Groq voordat er meer verzoeken worden verzonden."
+                        "protect_free_tier": "Wanneer Groq meldt dat deze service een verzoek- of tokenlimiet heeft bereikt, pauzeert Home Assistant alleen deze service tot de resettijd van Groq voordat er meer verzoeken worden verzonden.",
+                        "prompt_caching": "Gebruik lokaal opgeslagen antwoorden opnieuw bij dezelfde afbeelding en instructie."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "Groq-servicemodelconfiguratie is ongeldig",
             "description": "De Groq-service {service_name} is geconfigureerd voor het gebruik van model {model}, maar het is niet bekend dat dat model {feature} ondersteunt. Selecteer een model dat dit servicetype ondersteunt."
+        },
+        "model_terms": {
+            "title": "Controleer de voorwaarden van het Groq-model",
+            "description": "Lees de voorwaarden voor {model} in de Groq-console. Accepteer ze als je akkoord gaat of kies een ander model voor deze dienst."
+        },
+        "model_permissions": {
+            "title": "Toegang tot het Groq-model is beperkt",
+            "description": "Controleer of zowel je organisatie als je project in Groq het gebruik van {model} toestaat of kies een ander model voor deze dienst."
+        },
+        "model_retired": {
+            "title": "Kies een vervangend Groq-model",
+            "description": "Groq biedt {model} niet meer aan voor dit account. Configureer de betreffende dienst opnieuw. Probeer Qwen 3.8 voor afbeeldingen of GPT-OSS voor tekst. Als je Compound gebruikte, controleer dan de instellingen voor zoeken op internet afzonderlijk."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Selecteer een audiobestand of lokaal audiopad"
         },
         "audio_too_large": {
-            "message": "Geselecteerde audio is te groot; maximale grootte is {limit_mb} MB"
+            "message": "Geselecteerde audio is te groot; maximale grootte is {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "Groq heeft een ongeldig antwoord geretourneerd"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "Voor zoeken op internet is een ondersteund GPT-OSS-model vereist."
+        },
+        "browser_search_structured_output": {
+            "message": "Zoeken op internet kan niet worden gecombineerd met gestructureerde antwoorden."
+        },
+        "invalid_sampling_option": {
+            "message": "Corrigeer de opgeslagen Groq-optie {option} of stel deze opnieuw in."
+        },
+        "invalid_chat_response_format": {
+            "message": "Stel response_format in op een tekenreeks of een object waarin het veld type niet leeg is."
+        },
+        "registry_conflict": {
+            "message": "Een entiteits-ID of apparaat-ID van Groq hoort al bij een andere dienst. Los het conflict in het register op voordat je dit account opnieuw laadt."
+        },
+        "structured_incompatible": {
+            "message": "Antwoorden volgens een JSON-schema kunnen niet worden gecombineerd met streaming of hulpmiddelen."
+        },
+        "strict_unsupported": {
+            "message": "Schakel de strikte modus uit of kies een compatibel model."
+        },
+        "strict_schema_invalid": {
+            "message": "Stel voor elk object additionalProperties in op false en vermeld alle eigenschappen in required."
+        },
+        "image_request_too_large": {
+            "message": "Verzoeken met afbeeldingen mogen maximaal 20 MB groot zijn, inclusief base64-gegevens, instructies en geschiedenis. Gebruik kleinere afbeeldingen."
+        },
+        "long_recording_format": {
+            "message": "Lange opnamen vereisen JSON zonder tijdstempels."
+        },
+        "audio_busy": {
+            "message": "De audioverwerking is bezet. Probeer het opnieuw zodra een andere taak klaar is."
+        },
+        "schema_required": {
+            "message": "Geef een schema op of verwijder strict en schema_name."
+        },
+        "long_recording_duration": {
+            "message": "Lange opnamen mogen maximaal 30 minuten duren."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Kies een redeneerniveau dat het model ondersteunt of verwijder reasoning_effort uit de geavanceerde aanvraagopties."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "JSON-schema",
+                    "description": "Optioneel JSON-schema voor gestructureerde antwoorden van compatibele modellen."
+                },
+                "schema_name": {
+                    "name": "Schemanaam",
+                    "description": "Naam die samen met het schema naar Groq wordt verzonden. Gebruik letters, cijfers, onderstrepingstekens of koppeltekens."
+                },
+                "strict": {
+                    "name": "Strikte modus",
+                    "description": "Dwing naleving van het schema af als het model de strikte modus ondersteunt."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Audio transcriberen",
+            "description": "Transcribeert een audiobestand met een ingestelde spraak-naar-tekstdienst van Groq.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Groq-account",
+                    "description": "Het Groq-account dat je wilt gebruiken. Laat dit veld weg als er maar één Groq-account is ingesteld."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Groq-dienst",
+                    "description": "Kies de ingestelde spraak-naar-tekstdienst die je wilt gebruiken. Als de integratie actief is, toont Home Assistant de geladen Groq-diensten in de keuzelijst."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Audiobestand",
+                    "description": "Kies een audiobestand uit de mediabibliotheek van Home Assistant. Laat dit veld weg als je een lokaal bestandspad gebruikt."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "Lokaal pad naar het audiobestand",
+                    "description": "Optioneel lokaal pad naar het audiobestand. Het pad moet zijn toegestaan via allowlist_external_dirs in Home Assistant. Laat dit veld weg als je een bestand uit de mediabibliotheek gebruikt."
                 },
                 "model": {
                     "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "description": "Je kunt een ander spraak-naar-tekstmodel van Groq kiezen. Laat dit veld weg om het model van de geselecteerde dienst te gebruiken."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Taal",
+                    "description": "Je kunt de taal van de opname opgeven als aanwijzing voor de transcriptie. Laat dit veld weg om de taal van de geselecteerde dienst te gebruiken."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Woordenschat en context",
+                    "description": "Je kunt context of spellingtips geven voor de transcriptie. Laat dit veld weg om de woordenschat en context van de geselecteerde dienst te gebruiken."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Antwoordformaat",
+                    "description": "JSON geeft de tekst terug. Uitgebreide JSON bevat ook tijdgegevens en metadata over de spraakkwaliteit."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Tijdstempels",
+                    "description": "Kies tijdstempels per woord, per segment of beide. Hiervoor is uitgebreide JSON vereist."
+                },
+                "long_recording": {
+                    "name": "Lange opname",
+                    "description": "Gebruik ffmpeg lokaal voor opnamen van maximaal 64 MiB en 30 minuten. Het uploaden van overlappende fragmenten kan het verbruik bij Groq verhogen. Vereist JSON zonder tijdstempels."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "Uitgebreide JSON"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Woord",
+                "segment": "Segment"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Maximaal aantal uitvoertokens",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Stopsequenties"
             }
         }
     }

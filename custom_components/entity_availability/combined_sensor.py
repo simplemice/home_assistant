@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
@@ -23,10 +24,12 @@ from .const import (
     CONF_COMBINED_GROUPS,
     CONF_COMBINED_GROUPS_OVERRIDES,
     CONF_GROUP_NAME,
+    CONF_SIGNAL_ENABLED,
     CONF_SIGNAL_ENTITY_MAP,
     CONF_STALENESS_THRESHOLD,
     CONF_USE_DEVICE_NAMES,
     DEFAULT_BAD_STATES,
+    DM_CACHE_PREFIX,
     DOMAIN,
     EVENT_BATTERY_OK,
     EVENT_LOW_BATTERY,
@@ -40,6 +43,7 @@ from .const import (
     NE_OVERRIDE_ALL_NON_ESSENTIAL,
     NE_OVERRIDE_KEEP,
     NO_AREA_SENTINEL,
+    SIGNAL_MEMBER_CHANGED,
 )
 from .coordinator import EntityAvailabilityCoordinator
 from .helpers import (
@@ -49,7 +53,7 @@ from .helpers import (
     resolve_display_name,
 )
 from .models import DeviceState
-from .write_dedup import WriteDedupMixin
+from .write_dedup import WriteDedupMixin, transition_sig
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +64,9 @@ MAX_STATE_LENGTH = 255
 # (the flipped entity is already excluded by set membership on the fresh
 # snapshot). The category drives which fleet {cat}_count / {cat}_entities fields
 # the relay restamps.
+_RELAY_RISING = frozenset(
+    {EVENT_OFFLINE, EVENT_LOW_BATTERY, EVENT_STALE, EVENT_POOR_SIGNAL}
+)
 _RELAY_EVENT_CATS = {
     EVENT_OFFLINE: "offline",
     EVENT_RECOVERED: "offline",
@@ -97,6 +104,34 @@ async def async_setup_entry(
         group_slug = entry.entry_id[:8].lower()
     combined_entry_ids: list[str] = entry.data.get(CONF_COMBINED_GROUPS, [])
     ne_overrides: dict[str, str] = entry.data.get(CONF_COMBINED_GROUPS_OVERRIDES, {})
+
+    # Self-heal stale member ids: drop any member whose config entry no longer
+    # exists (a deleted group — e.g. replaced by a same-named label group with a
+    # new entry_id). Use async_get_entry (entry presence), NOT hass.data /
+    # coordinator presence: a valid member may simply not be set up yet due to
+    # load ordering, and must be kept. Only genuinely-deleted ids are pruned.
+    # Persists the cleaned list back once so the orphan stops recurring in logs.
+    live_ids = [
+        eid for eid in combined_entry_ids if hass.config_entries.async_get_entry(eid)
+    ]
+    if len(live_ids) != len(combined_entry_ids):
+        dropped = [e for e in combined_entry_ids if e not in live_ids]
+        _LOGGER.info(
+            "[%s] pruning %d stale member group id(s) with no config entry: %s",
+            group_name,
+            len(dropped),
+            dropped,
+        )
+        combined_entry_ids = live_ids
+        ne_overrides = {k: v for k, v in ne_overrides.items() if k in live_ids}
+        hass.config_entries.async_update_entry(
+            entry,
+            data={
+                **entry.data,
+                CONF_COMBINED_GROUPS: combined_entry_ids,
+                CONF_COMBINED_GROUPS_OVERRIDES: ne_overrides,
+            },
+        )
 
     async_add_entities(
         [
@@ -152,11 +187,82 @@ def _friendly_name(
     return resolve_display_name(hass, entity_id, use_device_names)
 
 
-class CombinedSensorBase(WriteDedupMixin, SensorEntity):
+class CombinedSubscriptionMixin:
+    """Keep one listener per member coordinator *instance*.
+
+    A member options edit reloads the member, which stores a NEW coordinator
+    under the same entry_id; HA never calls the old listener removers, so an
+    entry_id-keyed "already subscribed" set would stay pinned to the dead
+    coordinator (combined entities freeze, old coordinator leaks). Keying on
+    identity re-subscribes on the swap and drops dead/removed members.
+    ``SIGNAL_MEMBER_CHANGED`` (sent on member setup/unload) pushes a re-read, so
+    the entity needs no polling.
+    """
+
+    hass: HomeAssistant
+    _combined_entry_ids: list[str]
+    _on_coordinator_update: Callable[[], None] | None = None
+
+    def _init_subscriptions(self) -> None:
+        self._subs: dict[
+            str, tuple[EntityAvailabilityCoordinator, Callable[[], None]]
+        ] = {}
+
+    def _subscribe_members(self) -> None:
+        """Create the update callback, subscribe, and listen for member swaps."""
+        self._on_coordinator_update = self._make_update_callback()
+        self._active_coordinators()
+        self.async_on_remove(  # type: ignore[attr-defined]
+            async_dispatcher_connect(
+                self.hass, SIGNAL_MEMBER_CHANGED, self._on_member_changed
+            )
+        )
+
+    def _make_update_callback(self) -> Callable[[], None]:
+        """Return the coordinator update callback. Subclasses may override."""
+
+        @callback
+        def _on_coordinator_update() -> None:
+            if self._ea_should_write():  # type: ignore[attr-defined]
+                self.async_write_ha_state()  # type: ignore[attr-defined]
+
+        return _on_coordinator_update
+
+    @callback
+    def _on_member_changed(self, entry_id: str) -> None:
+        if entry_id in self._combined_entry_ids and self._on_coordinator_update:
+            self._active_coordinators()
+            self._on_coordinator_update()
+
+    def _unsubscribe_all(self) -> None:
+        for _, unsub in self._subs.values():
+            unsub()
+        self._subs.clear()
+
+    def _active_coordinators(self) -> list[EntityAvailabilityCoordinator]:
+        domain_data = self.hass.data.get(DOMAIN, {})
+        live = {
+            eid: c
+            for eid in self._combined_entry_ids
+            if isinstance(c := domain_data.get(eid), EntityAvailabilityCoordinator)
+        }
+        if self._on_coordinator_update is not None:
+            for eid in [e for e, (c, _) in self._subs.items() if live.get(e) is not c]:
+                self._subs.pop(eid)[1]()  # dead/swapped/removed member
+            for eid, coord in live.items():
+                if eid not in self._subs:
+                    self._subs[eid] = (
+                        coord,
+                        coord.async_add_listener(self._on_coordinator_update),
+                    )
+        return list(live.values())
+
+
+class CombinedSensorBase(CombinedSubscriptionMixin, WriteDedupMixin, SensorEntity):
     """Base class for combined group sensors — handles coordinator subscriptions."""
 
     _attr_has_entity_name = True
-    _on_coordinator_update: Callable[[], None] | None = None
+    _attr_should_poll = False
 
     def _ea_current_value(self) -> Any:
         return self.native_value
@@ -173,80 +279,31 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
         self.hass = hass
         self._entry = entry
         self._group_slug = group_slug
-        self._subscribed_entry_ids: set[str] = set()
+        self._init_subscriptions()
         self._combined_entry_ids = combined_entry_ids
         self._ne_overrides: dict[str, str] = ne_overrides or {}
         self._attr_device_info = _device_info(entry.entry_id, group_name)
-        self._unsub_listeners: list[Callable[[], None]] = []
-        # Per-tick memo of the collapsed merged device map. Keyed by
-        # (active entry_ids, summed collapse generations) so the global
-        # re-collapse (registry lookups) runs once per tick, not per property read.
-        self._dm_cache_key: tuple | None = None
-        self._dm_cache: dict[str, Any] | None = None
+        # Per-tick collapsed device map: built once per combined group per tick
+        # and shared across the group's sensors via the per-entry store (see
+        # _dm_store / _build_device_map). _dm_full_cache is this sensor's handoff
+        # for _device_map_cached; _dm_rk_groups is the row_key→group-names
+        # side-output restored from the shared build.
         self._dm_full_cache: tuple[dict, dict, dict] | None = None
-        # row_key → set of source group names, set as a side output of
-        # _device_map_of (same cache lifecycle as _dm_full_cache).
         self._dm_rk_groups: dict[str, set[str]] = {}
 
     async def async_added_to_hass(self) -> None:
         """Subscribe to all included coordinators."""
         await super().async_added_to_hass()
-        self._on_coordinator_update = self._make_update_callback()
-        domain_data = self.hass.data.get(DOMAIN, {})
-        for eid in self._combined_entry_ids:
-            coord = domain_data.get(eid)
-            if isinstance(coord, EntityAvailabilityCoordinator):
-                self._subscribe(eid, coord)
-
-    def _make_update_callback(self) -> Callable[[], None]:
-        """Return the coordinator update callback. Subclasses may override."""
-
-        @callback
-        def _on_coordinator_update() -> None:
-            if self._ea_should_write():
-                self.async_write_ha_state()
-
-        return _on_coordinator_update
+        self._subscribe_members()
 
     async def async_will_remove_from_hass(self) -> None:
         """Unsubscribe from all coordinators."""
-        for unsub in self._unsub_listeners:
-            unsub()
-        self._unsub_listeners.clear()
+        self._unsubscribe_all()
         self._ea_reset_cache()
         await super().async_will_remove_from_hass()
 
-    def _subscribe(self, eid: str, coord: EntityAvailabilityCoordinator) -> None:
-        """Subscribe to a coordinator and evict eid on unsub (handles reload)."""
-
-        def _unsub_and_evict(raw_unsub: Callable[[], None]) -> Callable[[], None]:
-            def _unsub() -> None:
-                raw_unsub()
-                self._subscribed_entry_ids.discard(eid)
-
-            return _unsub
-
-        raw = coord.async_add_listener(self._on_coordinator_update)
-        self._unsub_listeners.append(_unsub_and_evict(raw))
-        self._subscribed_entry_ids.add(eid)
-
     def _active_coordinators(self) -> list[EntityAvailabilityCoordinator]:
-        domain_data = self.hass.data.get(DOMAIN, {})
-        active = [
-            c
-            for eid in self._combined_entry_ids
-            if isinstance(c := domain_data.get(eid), EntityAvailabilityCoordinator)
-        ]
-        for coord in active:
-            eid = coord.entry.entry_id
-            if (
-                eid not in self._subscribed_entry_ids
-                and self._on_coordinator_update is not None
-            ):
-                self._subscribe(eid, coord)
-                _LOGGER.debug(
-                    "[%s] late-subscribed to coordinator %s", self.entity_id, eid
-                )
+        active = super()._active_coordinators()
         if len(active) != len(self._combined_entry_ids):
             _LOGGER.debug(
                 "[%s] _active_coordinators: %d/%d active",
@@ -267,6 +324,24 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
             )
         return is_available
 
+    def _dm_store(self) -> dict[tuple, Any]:
+        """Return this combined entry's SHARED device-map cache.
+
+        One store per combined entry (created in __init__.async_setup_entry,
+        dropped on unload), shared by all ~15 of the entry's sensors so the
+        collapsed map is built ONCE per tick, not once per sensor. Scoped to the
+        entry so a reload cannot serve a stale map under a recurring
+        (entry_ids, generations=0) key. Falls back to a private dict if the slot
+        is missing (defensive — e.g. a sensor read racing teardown).
+        """
+        domain_data = self.hass.data.get(DOMAIN, {})
+        store = domain_data.get(f"{DM_CACHE_PREFIX}{self._entry.entry_id}")
+        if store is None:
+            # Slot gone (unload race) — degrade to a per-call throwaway so a
+            # late read still returns a correct map without resurrecting state.
+            store = {}
+        return store
+
     def _build_device_map(
         self,
         coords: list[EntityAvailabilityCoordinator],
@@ -274,19 +349,40 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
         """Return the representative device map across coordinators (one per row).
 
         Entities from use_device_names groups auto-collapse by device key.
-        Drives the combined total and event downtime lookups. Memoized per tick.
+        Drives the combined total and event downtime lookups. Memoized per tick
+        in the combined entry's SHARED store (built once, read by every sensor).
+        The key is (source coordinators, per-coord collapse_generations): it never
+        needs an ne_overrides or owning-id term because the store is scoped per
+        combined entry (ne_overrides + config are frozen for the store's
+        lifetime — any change triggers a reload that destroys the store).
         """
+        # Coordinator OBJECTS (identity-hashed, ref held so the id can't be
+        # reused): a reloaded member restarts its generation near 0 under the
+        # same entry_id, so (entry_ids, generations) alone could collide with
+        # the dead coordinator's cached map.
         cache_key = (
-            tuple(c.entry.entry_id for c in coords),
+            tuple(coords),
             tuple(c.collapse_generation for c in coords),
         )
-        if self._dm_cache_key == cache_key and self._dm_cache is not None:
-            return self._dm_cache
+        store = self._dm_store()
+        cached = store.get(cache_key)
+        if cached is not None:
+            collapsed, merged, rep_of, udn_map, rk_groups = cached
+            # Restore the rk_groups side-output onto this sensor so row_groups
+            # (which reads self._dm_rk_groups) sees the shared build's result.
+            self._dm_rk_groups = rk_groups
+            self._dm_full_cache = (merged, rep_of, udn_map)
+            return collapsed
+        # Miss: build once (sets self._dm_rk_groups as its side output), then
+        # publish the whole tuple to the shared store for the group's siblings.
         merged, rep_of, udn_map = self._device_map_of(coords)
         reps = dict.fromkeys(rep_of.values())
         collapsed = {eid: merged[eid] for eid in reps}
-        self._dm_cache_key = cache_key
-        self._dm_cache = collapsed
+        # Single-entry store: only the current generation's map is live; drop
+        # any prior-generation key so the store never grows (and never holds a
+        # stale map's DeviceState refs alive).
+        store.clear()
+        store[cache_key] = (collapsed, merged, rep_of, udn_map, self._dm_rk_groups)
         self._dm_full_cache = (merged, rep_of, udn_map)
         return collapsed
 
@@ -331,7 +427,14 @@ class CombinedSensorBase(WriteDedupMixin, SensorEntity):
             udn = coord.entry.data.get(CONF_USE_DEVICE_NAMES, False)
             collapse_active = coord.collapse_active
             battery_map = coord.entry.data.get(CONF_BATTERY_ENTITY_MAP, {})
-            signal_map = coord.entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
+            # Label groups auto-build their signal map at runtime (not in entry.data);
+            # use it only while signal monitoring is on, else the stored map, so a
+            # signal-off label group still merges with an identical static group.
+            signal_map = (
+                coord.signal_map
+                if coord.entry.data.get(CONF_SIGNAL_ENABLED, False)
+                else coord.entry.data.get(CONF_SIGNAL_ENTITY_MAP, {})
+            )
             bad_states = tuple(
                 sorted(coord.entry.data.get(CONF_BAD_STATES, DEFAULT_BAD_STATES))
             )
@@ -506,6 +609,7 @@ class CombinedGroupSensor(CombinedSensorBase):
             "row_entity_ids",
             "row_members",
             "row_groups",
+            "non_essential_rows",
             "groups",
             "offline_entities",
             "stale_entities",
@@ -570,7 +674,36 @@ class CombinedGroupSensor(CombinedSensorBase):
                 for rep, names in (attrs.get("row_groups") or {}).items()
             )
         )
-        return {**stored, "_ea_rowsig": rowsig, "_ea_groupsig": groupsig}
+        # Unrecorded transition/config data the card reads. Since combined
+        # sensors are push-only (no 30s poll to re-publish), a swap that keeps
+        # every count flat (A recovers as B goes offline in one refresh) or a
+        # rename must still write. Ids/timestamps/names only — never drifting
+        # readings (battery_levels, signal_levels, last_seen stay excluded).
+        statesig = transition_sig(attrs)
+        # Per-member `groups` breakdown (counts, id lists, names, flags only):
+        # a change in ONE member (e.g. a shared entity suppressed in one group,
+        # its merged row kept from the other) leaves every combined value flat.
+        groupssig = tuple(
+            sorted(
+                (
+                    gid,
+                    tuple(
+                        sorted(
+                            (k, tuple(v) if isinstance(v, list) else v)
+                            for k, v in g.items()
+                        )
+                    ),
+                )
+                for gid, g in (attrs.get("groups") or {}).items()
+            )
+        )
+        return {
+            **stored,
+            "_ea_rowsig": rowsig,
+            "_ea_groupsig": groupsig,
+            "_ea_statesig": statesig,
+            "_ea_groupssig": groupssig,
+        }
 
     def __init__(
         self, hass, entry, group_name, group_slug, combined_entry_ids, ne_overrides=None
@@ -584,9 +717,13 @@ class CombinedGroupSensor(CombinedSensorBase):
         )
         self._attr_translation_key = "combined_summary"
         self._unsub_bus: list[Callable[[], None]] = []
+        # Relayed shared-entity edges: open = relayed bad, seen = ever relayed.
+        self._relay_open: set[tuple[str, str]] = set()
+        self._relay_seen: set[tuple[str, str]] = set()
         # Memo of the heavy aggregated attrs dict, keyed on the same per-tick key
-        # as _dm_cache (entry_ids + collapse generations). _ea_dedup_attrs also
-        # forces a rebuild at each turn start — see extra_state_attributes.
+        # as the shared device map (entry_ids + collapse generations).
+        # _ea_dedup_attrs also forces a rebuild at each turn start — see
+        # extra_state_attributes.
         self._attrs_cache_key: tuple | None = None
         self._attrs_cache: dict[str, Any] | None = None
 
@@ -624,26 +761,28 @@ class CombinedGroupSensor(CombinedSensorBase):
 
     def _relay_fleet_snapshot(
         self, flipped_entity_id: str, cat: str
-    ) -> tuple[int, list[str], list[str], list[str]]:
+    ) -> tuple[int, list[str], list[str], list[str], bool]:
         """Fresh per-event fleet recompute. Returns (count, sorted entities,
-        source_groups, owner_entry_ids) for flipped_entity_id. Local only — never
+        source_groups, owner_entry_ids, merged_bad) for flipped_entity_id;
+        ``merged_bad`` is whether any merged combined row of it matches `cat`. Local only — never
         touches state. ``owner_entry_ids`` is the sorted entry_ids of the currently
         active member coordinators that own flipped_entity_id — the relay gates its
         fire on being the first of these, so an entity shared across N member groups
         relays exactly once (see ``_relay``).
 
         Reads coord.device_states directly via ``_device_map_of`` (NOT the memoized
-        ``_device_map_cached``). The memo is keyed on (entry_ids, per-coord
+        ``_device_map_cached``). The shared map is keyed on (entry_ids, per-coord
         collapse_generation), and a coordinator bumps its generation only AFTER it
         fires (coordinator.py fire → generation bump). A bus event lands mid-sweep,
-        BEFORE the bump, so the memo is still keyed on the pre-bump generation: a
-        cached read would return the map built before this transition — stale by the
-        very entity that just flipped. Evicting the shared memo here would be worse:
-        it would repopulate ``_dm_cache`` under that same pre-bump key, so the
-        sensor's own state read (native_value/extra_state_attributes) would then hit
-        the relay's throwaway map instead of its own — corrupting the state count
-        (combined low_battery read 0/1/2 nondeterministically). So bypass the memo
-        entirely: build a private map, leave ``_dm_cache``/``_dm_cache_key`` alone.
+        BEFORE the bump, so the shared store is still keyed on the pre-bump
+        generation: a cached read would return the map built before this transition
+        — stale by the very entity that just flipped. Populating the shared store
+        here would be worse: it would write the per-combined-entry store under that
+        same pre-bump key, so every OTHER sensor's state read
+        (native_value/extra_state_attributes) would then hit the relay's throwaway
+        map instead of rebuilding — corrupting the state count (combined low_battery
+        read 0/1/2 nondeterministically). So bypass the store entirely: build a
+        private map via _device_map_of, never touch the shared store.
         """
         base = cat if cat in self._RELAY_PREDICATES else None
         if base is None:  # pragma: no cover — relay only passes the 4 base cats
@@ -652,29 +791,31 @@ class CombinedGroupSensor(CombinedSensorBase):
 
         coords = self._active_coordinators()
         # Private, uncached build off the live device_states — never read or write
-        # the shared sensor-state memo (_dm_cache/_dm_cache_key).
+        # the per-combined-entry shared device-map store (invariant #1).
         merged, rep_of, _ = self._device_map_of(coords)
+
         # dict.fromkeys dedups by entity_id while preserving sorted order: a shared
         # entity split into divergent rows (no shared udn — see _device_map_of /
         # _collapsed_match_count) maps to the same entity_id, so the relayed event's
         # {cat}_count and {cat}_entities count it ONCE, matching the combined count
         # sensors. Without this the event payload re-inflates the shared entity (2)
         # and lists its entity_id twice.
+        def counted(d: Any) -> bool:
+            return predicate(d) and not d.is_suppressed and not d.is_non_essential
+
         entities = list(
             dict.fromkeys(
                 sorted(
                     merged[rk].entity_id
-                    for rk in self._collapsed_match(
-                        merged,
-                        rep_of,
-                        lambda d: (
-                            predicate(d)
-                            and not d.is_suppressed
-                            and not d.is_non_essential
-                        ),
-                    )
+                    for rk in self._collapsed_match(merged, rep_of, counted)
                 )
             )
+        )
+        # The combined view of the flipped entity (any of its merged rows, before
+        # device collapse): what the combined counts reflect, so the relay gate
+        # follows it rather than whichever owner happened to fire.
+        merged_bad = any(
+            d.entity_id == flipped_entity_id and counted(d) for d in merged.values()
         )
         # source_groups for the flipped entity: bare-entity_id → owning group names,
         # straight from device_states across all coords (NOT _dm_rk_groups, which
@@ -714,7 +855,7 @@ class CombinedGroupSensor(CombinedSensorBase):
             and not d.is_non_essential
         ]
         owner_entry_ids = sorted(coord.entry.entry_id for coord in firing_owners)
-        return len(entities), entities, groups, owner_entry_ids
+        return len(entities), entities, groups, owner_entry_ids, merged_bad
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -742,7 +883,23 @@ class CombinedGroupSensor(CombinedSensorBase):
         for unsub in self._unsub_bus:
             unsub()
         self._unsub_bus.clear()
+        self._relay_open.clear()
+        self._relay_seen.clear()
         await super().async_will_remove_from_hass()
+
+    def _relay_other_bad(
+        self, entity_id: str, cat: str, owner_ids: list[str], src_entry_id: str
+    ) -> bool:
+        """True if an eligible owner OTHER than the source still has `cat` set."""
+        predicate = self._RELAY_PREDICATES[cat]
+        for coord in self._active_coordinators():
+            eid = coord.entry.entry_id
+            if eid == src_entry_id or eid not in owner_ids:
+                continue
+            d = coord.device_states.get(entity_id)
+            if d is not None and predicate(d):
+                return True
+        return False
 
     def _make_relay_listener(self, event_name: str, cat: str) -> Callable[[Any], None]:
         """Return a bus listener that re-fires `event_name` under this combined entry."""
@@ -765,19 +922,46 @@ class CombinedGroupSensor(CombinedSensorBase):
                 return
 
             entity_id = src.get("entity_id")
-            count, entities, source_groups, owner_entry_ids = (
+            count, entities, source_groups, owner_entry_ids, merged_bad = (
                 self._relay_fleet_snapshot(entity_id, cat)
             )
-            # Single-fire gate: an entity shared across N member groups makes all N
-            # coordinators fire their own child event for it; without this, the relay
-            # would re-fire the combined event N times for one transition. Relay only
-            # from the first active owner (min entry_id) so exactly one combined event
-            # fires. owner_entry_ids is over CURRENTLY-ACTIVE owners, so if the primary
-            # owner's coordinator is unloaded a surviving sibling becomes first and X
-            # still relays. Empty (entity gone from all device_states mid-sweep) → the
-            # src owner is no longer first → drop; the fleet snapshot already excludes it.
-            if not owner_entry_ids or src_entry_id != owner_entry_ids[0]:
+            # Single-fire gate per (entity, category) edge. An entity shared across
+            # N member groups makes each coordinator fire its own child event, at its
+            # own time (cooldowns, grace and thresholds are per group). Only eligible
+            # owners (essential, unsuppressed — the count predicate) may relay.
+            # The edge follows the MERGED combined row (what the combined counts
+            # show), not whichever owner fires first: shared entities with the
+            # same config merge to one owner's state, so a sibling with a shorter
+            # cooldown can fire before that row (and the count) moves.
+            #   rising: relays and opens the edge once the merged row is bad;
+            #     later siblings are dropped — unless no other owner is still bad
+            #     (the previous recovery was missed: self-heal a stuck edge).
+            #   falling: relays once the merged row is good, closing the edge; a
+            #     second falling for an already-closed edge is dropped.
+            # (Replaces "min entry_id only", which dropped every event when the
+            # lowest-id owner had not transitioned itself.)
+            if src_entry_id not in owner_entry_ids:
                 return
+            key = (entity_id, cat)
+            other_bad = self._relay_other_bad(
+                entity_id, cat, owner_entry_ids, src_entry_id
+            )
+            if event_name in _RELAY_RISING:
+                if not merged_bad:
+                    # Remember the edge was seen so this owner's later recovery
+                    # is not relayed as an orphan `recovered` without an `offline`.
+                    self._relay_seen.add(key)
+                    return
+                if key in self._relay_open and other_bad:
+                    return
+                self._relay_open.add(key)
+            else:
+                if merged_bad or (
+                    key in self._relay_seen and key not in self._relay_open
+                ):
+                    return
+                self._relay_open.discard(key)
+            self._relay_seen.add(key)
             # Passthrough every per-entity field from the child payload, then
             # override identity (group/entry_id → this combined entry) and the
             # fleet-aggregate fields (child carried its own scoped count).
@@ -809,7 +993,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         attrs during ``async_write_ha_state`` — no ``await`` between, so state
         cannot change mid-cycle.
 
-        The memo is keyed on the same ``(entry_ids, collapse_generations)`` tuple
+        The memo is keyed on the same ``(coordinators, collapse_generations)`` tuple
         the device map uses, so a raw external read (template/UI poll) rebuilds as
         soon as any member coordinator advances its generation. On the write path,
         ``_ea_dedup_attrs`` additionally forces a rebuild at the top of every turn
@@ -819,10 +1003,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         generation key covers external reads, the per-turn clear covers dedup.
         """
         active = self._active_coordinators()
-        key = (
-            tuple(c.entry.entry_id for c in active),
-            tuple(c.collapse_generation for c in active),
-        )
+        key = (tuple(active), tuple(c.collapse_generation for c in active))
         if self._attrs_cache_key == key and self._attrs_cache is not None:
             return self._attrs_cache
         attrs = self._build_extra_state_attributes(active)
@@ -845,13 +1026,38 @@ class CombinedGroupSensor(CombinedSensorBase):
             # the overridden is_non_essential rather than the raw coordinator flag.
             ne_mode = self._ne_overrides.get(coord.entry.entry_id, NE_OVERRIDE_KEEP)
 
-            def _g(pred, c=coord, m=ne_mode) -> list[str]:
-                return [
-                    d.entity_id
-                    for d in c.representative_states_matching(
-                        lambda d, _p=pred, _m=m: _p(_apply_ne_override(d, _m))
-                    )
-                ]
+            # Hoist: build the override-adjusted device list ONCE per group, then
+            # run every category predicate as a plain filter over it. The old _g
+            # re-entered representative_states_matching per predicate, re-walking
+            # device_states AND re-applying _apply_ne_override ~18x (2.2M override
+            # calls in prod). _collapsed_map is already memoized per tick, so the
+            # only redundant work was the scan + override — collapsed here to one
+            # pass. Insertion order preserved (device_states is ordered) because
+            # first-match-per-device identity depends on it.
+            rep_of = coord.collapsed_map()
+            overridden = [
+                (eid, _apply_ne_override(d_raw, ne_mode))
+                for eid, d_raw in coord.device_states.items()
+            ]
+
+            def _g(pred, _rows=overridden, _rep=rep_of) -> list[str]:
+                # Reproduce _representatives_matching EXACTLY: one representative
+                # row_key per device whose first matching member satisfies pred,
+                # in insertion order. Each predicate dedups independently (its own
+                # seen set) so a device can appear in offline AND stale under
+                # DIFFERENT member ids — the per-category first-match identity
+                # documented at coordinator.py _representatives_matching.
+                seen_device: set[str] = set()
+                result: list[str] = []
+                for eid, d in _rows:
+                    if not pred(d):
+                        continue
+                    device = _rep.get(eid, eid)
+                    if device in seen_device:
+                        continue
+                    seen_device.add(device)
+                    result.append(eid)
+                return result
 
             g_non_essential = len(_g(lambda d: d.is_non_essential))
             g_total = len(_g(lambda d: not d.is_non_essential))
@@ -1042,7 +1248,7 @@ class CombinedGroupSensor(CombinedSensorBase):
         # attr list (deduped) disagree for the same bucket. The 2-row split is
         # still correct for DISPLAY (each row carries its own signal reading);
         # only the headline COUNT collapses.
-        total = len(_eids(list(merged_states)))
+        total = len(_eids(collapsed_entities))  # rows, like every other count
         offline = len(_eids(offline_entities))
         low_battery = len(_eids(low_battery_entities))
         non_essential_entities = _m(
@@ -1122,8 +1328,10 @@ class CombinedGroupSensor(CombinedSensorBase):
                 signal_levels[rk] = d.signal_level
             if d.signal_unit is not None:
                 signal_units[rk] = d.signal_unit
-            if d.is_suppressed and d.suppress_until is not None:
-                suppressed_until[rk] = d.suppress_until.isoformat()
+            if d.is_suppressed:  # None = indefinite; key presence = suppressed
+                suppressed_until[rk] = (
+                    d.suppress_until.isoformat() if d.suppress_until else None
+                )
             if d.offline_since is not None:
                 offline_since[rk] = d.offline_since.isoformat()
             # DeviceState only tracks `last_changed` (the coordinator reads
@@ -1183,7 +1391,17 @@ class CombinedGroupSensor(CombinedSensorBase):
             "non_essential": non_essential,
             "non_essential_online": non_essential_online,
             "non_essential_offline": non_essential_offline,
-            "non_essential_entities": _eids(non_essential_entities),
+            # Includes suppressed NE (matches the per-group summary) so the card
+            # can hide a suppressed NE row when non-essential display is off.
+            "non_essential_entities": _eids(_m(lambda d: d.is_non_essential)),
+            # Row keys (not entity ids): an entity NE in one member and essential
+            # in another splits into two rows sharing an entity_id, so only the
+            # row key tells the card which row is non-essential.
+            "non_essential_rows": list(
+                dict.fromkeys(
+                    rep_of.get(rk, rk) for rk in _m(lambda d: d.is_non_essential)
+                )
+            ),
             "battery_powered": battery_powered,
             "battery_enabled": battery_enabled,
             "staleness_enabled": staleness_enabled,
@@ -1192,6 +1410,8 @@ class CombinedGroupSensor(CombinedSensorBase):
             "status": status,
             "status_color": status_color,
             "groups": groups,
+            # Card actions target this id; services expand it to every member.
+            "entry_id": self._entry.entry_id,
             "entities": raw_entities,
             "entities_collapsed": collapsed_entities,
             "row_entity_ids": {
@@ -1227,7 +1447,7 @@ class CombinedGroupSensor(CombinedSensorBase):
             "suppressed_until": suppressed_until,
             "offline_since": offline_since,
             "last_seen": last_seen,
-            "ok_signal_entities": _eids(list(ok_signal_eids)),
+            "ok_signal_entities": _eids(sorted(ok_signal_eids)),  # stable order
             "offline_entities": _eids(offline_entities),
             "stale_entities": _eids(stale_entities),
             "poor_signal_entities": _eids(poor_signal_entities),
@@ -1473,7 +1693,9 @@ class CombinedRecentlyOfflineSensor(CombinedSensorBase):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         pairs = self._matching_devices()
-        return {"entities": [d.entity_id for _, d in pairs], "count": len(pairs)}
+        eids = [d.entity_id for _, d in pairs]
+        # One row per interpretation, but count by entity_id like offline_count.
+        return {"entities": eids, "count": len(set(eids))}
 
 
 class CombinedRecentlyRecoveredSensor(CombinedSensorBase):
@@ -1516,7 +1738,9 @@ class CombinedRecentlyRecoveredSensor(CombinedSensorBase):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         pairs = self._matching_devices()
-        return {"entities": [d.entity_id for _, d in pairs], "count": len(pairs)}
+        eids = [d.entity_id for _, d in pairs]
+        # One row per interpretation, but count by entity_id like offline_count.
+        return {"entities": eids, "count": len(set(eids))}
 
 
 class CombinedAffectedAreasCountSensor(CombinedSensorBase):

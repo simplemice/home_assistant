@@ -4,7 +4,6 @@ import logging
 
 import voluptuous as vol
 from homeassistant.config_entries import (
-    CONN_CLASS_LOCAL_POLL,
     ConfigFlow,
     OptionsFlow,
 )
@@ -41,7 +40,9 @@ from .const import (
     CONF_SENSOR_CONTAINERS,
     CONF_SENSOR_ENVIRONMENT,
     CONF_SENSOR_FILTER,
+    CONF_SENSOR_INTERFACE_LISTS,
     CONF_SENSOR_INTERFACES,
+    CONF_SENSOR_IPV6_FIREWALL,
     CONF_SENSOR_KIDCONTROL,
     CONF_SENSOR_LTE,
     CONF_SENSOR_MANGLE,
@@ -71,7 +72,9 @@ from .const import (
     DEFAULT_SENSOR_CONTAINERS,
     DEFAULT_SENSOR_ENVIRONMENT,
     DEFAULT_SENSOR_FILTER,
+    DEFAULT_SENSOR_INTERFACE_LISTS,
     DEFAULT_SENSOR_INTERFACES,
+    DEFAULT_SENSOR_IPV6_FIREWALL,
     DEFAULT_SENSOR_KIDCONTROL,
     DEFAULT_SENSOR_LTE,
     DEFAULT_SENSOR_MANGLE,
@@ -144,6 +147,8 @@ _SENSOR_PRESETS = {
         CONF_SENSOR_ROUTING_RULES: False,
         CONF_SENSOR_FILTER: False,
         CONF_SENSOR_RAW: False,
+        CONF_SENSOR_IPV6_FIREWALL: False,
+        CONF_SENSOR_INTERFACE_LISTS: False,
         CONF_SENSOR_ROUTES: False,
         CONF_SENSOR_WIREGUARD: False,
         CONF_SENSOR_CONTAINERS: False,
@@ -168,6 +173,8 @@ _SENSOR_PRESETS = {
         CONF_SENSOR_ROUTING_RULES: False,
         CONF_SENSOR_FILTER: False,
         CONF_SENSOR_RAW: False,
+        CONF_SENSOR_IPV6_FIREWALL: False,
+        CONF_SENSOR_INTERFACE_LISTS: False,
         CONF_SENSOR_ROUTES: False,
         CONF_SENSOR_WIREGUARD: False,
         CONF_SENSOR_CONTAINERS: False,
@@ -192,6 +199,8 @@ _SENSOR_PRESETS = {
         CONF_SENSOR_ROUTING_RULES: False,
         CONF_SENSOR_FILTER: True,
         CONF_SENSOR_RAW: False,
+        CONF_SENSOR_IPV6_FIREWALL: False,
+        CONF_SENSOR_INTERFACE_LISTS: False,
         CONF_SENSOR_ROUTES: False,
         CONF_SENSOR_WIREGUARD: False,
         CONF_SENSOR_CONTAINERS: False,
@@ -216,6 +225,8 @@ _SENSOR_PRESETS = {
         CONF_SENSOR_ROUTING_RULES: True,
         CONF_SENSOR_FILTER: True,
         CONF_SENSOR_RAW: True,
+        CONF_SENSOR_IPV6_FIREWALL: True,
+        CONF_SENSOR_INTERFACE_LISTS: True,
         CONF_SENSOR_ROUTES: True,
         CONF_SENSOR_WIREGUARD: True,
         CONF_SENSOR_CONTAINERS: True,
@@ -236,7 +247,6 @@ class MikrotikControllerConfigFlow(ConfigFlow, domain=DOMAIN):
     """MikrotikControllerConfigFlow class"""
 
     VERSION = 5
-    CONNECTION_CLASS = CONN_CLASS_LOCAL_POLL
 
     def __init__(self):
         """Initialize MikrotikControllerConfigFlow."""
@@ -263,6 +273,18 @@ class MikrotikControllerConfigFlow(ConfigFlow, domain=DOMAIN):
         if not (changed and entry.update_listeners):
             self.hass.config_entries.async_schedule_reload(entry.entry_id)
 
+    async def _test_connection(self, api: MikrotikAPI) -> bool:
+        """Try the account once, and hang up again whatever the answer was.
+
+        The form only needs to know whether the router lets the account in.
+        The entry opens its own connections when it loads, so the one made
+        here is closed at once and not left to be cleaned up some time later.
+        """
+        try:
+            return await self.hass.async_add_executor_job(api.connect)
+        finally:
+            await self.hass.async_add_executor_job(api.close)
+
     async def async_step_import(self, user_input=None):
         """Occurs when a previously entry setup fails and is re-initiated."""
         return await self.async_step_user(user_input)
@@ -285,7 +307,7 @@ class MikrotikControllerConfigFlow(ConfigFlow, domain=DOMAIN):
                 use_ssl=reauth_entry.data.get(CONF_SSL, False),
                 ssl_verify=reauth_entry.data.get(CONF_VERIFY_SSL, False),
             )
-            if not await self.hass.async_add_executor_job(api.connect):
+            if not await self._test_connection(api):
                 errors[CONF_PASSWORD] = api.error
             else:
                 self._update_entry_and_reload(
@@ -419,7 +441,7 @@ class MikrotikControllerConfigFlow(ConfigFlow, domain=DOMAIN):
                 use_ssl=user_input[CONF_SSL],
                 ssl_verify=user_input[CONF_VERIFY_SSL],
             )
-            if not await self.hass.async_add_executor_job(api.connect):
+            if not await self._test_connection(api):
                 errors[CONF_HOST] = api.error
 
             # Save instance
@@ -514,7 +536,9 @@ class MikrotikControllerConfigFlow(ConfigFlow, domain=DOMAIN):
                     vol.Optional(CONF_SENSOR_CONTAINERS, default=DEFAULT_SENSOR_CONTAINERS): bool,
                     vol.Optional(CONF_SENSOR_ENVIRONMENT, default=DEFAULT_SENSOR_ENVIRONMENT): bool,
                     vol.Optional(CONF_SENSOR_FILTER, default=DEFAULT_SENSOR_FILTER): bool,
+                    vol.Optional(CONF_SENSOR_INTERFACE_LISTS, default=DEFAULT_SENSOR_INTERFACE_LISTS): bool,
                     vol.Optional(CONF_SENSOR_INTERFACES, default=DEFAULT_SENSOR_INTERFACES): bool,
+                    vol.Optional(CONF_SENSOR_IPV6_FIREWALL, default=DEFAULT_SENSOR_IPV6_FIREWALL): bool,
                     vol.Optional(CONF_SENSOR_KIDCONTROL, default=DEFAULT_SENSOR_KIDCONTROL): bool,
                     vol.Optional(CONF_SENSOR_LTE, default=DEFAULT_SENSOR_LTE): bool,
                     vol.Optional(CONF_SENSOR_MANGLE, default=DEFAULT_SENSOR_MANGLE): bool,
@@ -558,7 +582,7 @@ class MikrotikControllerConfigFlow(ConfigFlow, domain=DOMAIN):
                 use_ssl=user_input[CONF_SSL],
                 ssl_verify=user_input[CONF_VERIFY_SSL],
             )
-            if not await self.hass.async_add_executor_job(api.connect):
+            if not await self._test_connection(api):
                 errors[CONF_HOST] = api.error
 
             if not errors:
@@ -757,8 +781,16 @@ class MikrotikControllerOptionsFlowHandler(OptionsFlow):
                         default=self._config_entry.options.get(CONF_SENSOR_FILTER, DEFAULT_SENSOR_FILTER),
                     ): bool,
                     vol.Optional(
+                        CONF_SENSOR_INTERFACE_LISTS,
+                        default=self._config_entry.options.get(CONF_SENSOR_INTERFACE_LISTS, DEFAULT_SENSOR_INTERFACE_LISTS),
+                    ): bool,
+                    vol.Optional(
                         CONF_SENSOR_INTERFACES,
                         default=self._config_entry.options.get(CONF_SENSOR_INTERFACES, DEFAULT_SENSOR_INTERFACES),
+                    ): bool,
+                    vol.Optional(
+                        CONF_SENSOR_IPV6_FIREWALL,
+                        default=self._config_entry.options.get(CONF_SENSOR_IPV6_FIREWALL, DEFAULT_SENSOR_IPV6_FIREWALL),
                     ): bool,
                     vol.Optional(
                         CONF_SENSOR_KIDCONTROL,

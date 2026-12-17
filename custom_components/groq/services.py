@@ -6,9 +6,14 @@ import json
 import mimetypes
 from base64 import b64decode, b64encode
 from binascii import Error as BinasciiError
-from collections.abc import Callable, Coroutine
+from collections import Counter
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
+from contextlib import nullcontext
 from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial
 from hashlib import sha256
+from operator import itemgetter
 from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
@@ -24,10 +29,10 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import service as service_helper
+from homeassistant.helpers.selector import MediaSelector
 from homeassistant.util.yaml.loader import load_yaml
 
 from .api import (
-    BROWSER_SEARCH_MODELS,
     StructuredGenerationRequest,
     TextGenerationRequest,
     VisionRequest,
@@ -41,6 +46,7 @@ from .const import (
     CONF_NAME,
     CONF_PROTECT_FREE_TIER,
     CONF_REQUEST_BODY_OPTIONS,
+    RESETTABLE_TEXT_OPTIONS,
     CONF_SCHEMA,
     CONF_SCHEMA_NAME,
     CONF_STRUCTURED_OUTPUTS,
@@ -53,24 +59,36 @@ from .const import (
     FEATURE_IMAGE_RECOGNITION,
     FEATURE_SPEECH_TO_TEXT,
     FEATURE_TEXT_GENERATION,
+    MAX_AUDIO_UPLOAD_BYTES,
+    STT_LANGUAGE_OPTIONS,
     UNIQUE_ID,
+    CONF_SUBENTRY_ID,
 )
 from .errors import translated_service_error
 from .feature_registry import GroqFeature
+from .json_utils import JSON_EXECUTOR_THRESHOLD, estimated_json_size_exceeds
+from .long_recording import MAX_RECORDING_BYTES, async_transcribe_recording
 from .model_registry import DEFAULT_VISION_MODEL, GroqCapability, GroqModelRegistry
+from .prompt_cache import GroqPromptCache
 from .repairs import (
     async_create_model_configuration_issue,
     async_delete_model_configuration_issue,
+    async_reconcile_entry_issues,
 )
 from .runtime import GroqRuntimeData, async_get_runtime
-from .subentries import service_data_for_type
+from .subentries import LEGACY_SERVICE_ID, service_data_for_type
 from .text_generation import (
     GenerationOptions,
-    compound_builtin_tools_error_message,
+    completion_token_requests,
+    validate_generation_options,
     generation_options,
+    body_keys_for_option,
+    service_sampling_options,
+    service_request_body_options,
+    resolve_request_body,
     request_body_compound_builtin_tools,
-    request_body_options_error_message,
-    request_context_window_error,
+    async_request_context_window_error,
+    structured_generation_request,
     service_prompt_caching,
 )
 from .types import GroqConfigEntry
@@ -111,7 +129,7 @@ SERVICE_TRANSLATE_AUDIO = "translate_audio"
 SERVICE_CLEAR_CACHE = "clear_cache"
 SERVICE_LIST_MODELS = "list_models"
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-MAX_AUDIO_BYTES = 25 * 1024 * 1024
+MAX_AUDIO_BYTES = MAX_AUDIO_UPLOAD_BYTES
 
 _REGISTERED = "services_registered"
 _SERVICE_DESCRIPTIONS = "service_descriptions"
@@ -148,6 +166,12 @@ _ENTRY_SELECTOR = probatio.Optional(ATTR_CONFIG_ENTRY_ID)
 _REQUIRED_ENTRY_SELECTOR = probatio.Required(ATTR_CONFIG_ENTRY_ID)
 _SERVICE_SELECTOR = probatio.Required(ATTR_SERVICE_ID)
 _MODEL_SELECTOR = probatio.Optional(ATTR_MODEL)
+# Keep raw paths and media IDs for YAML. Only the ID from a picker selection
+# enters the normal permission checks and media resolution path.
+_MEDIA_FILE = probatio.Any(
+    cv.string,
+    probatio.All(MediaSelector.DATA_SCHEMA, itemgetter("media_content_id")),
+)
 _TEXT_OPTIONS = {
     _ENTRY_SELECTOR: cv.string,
     _SERVICE_SELECTOR: cv.string,
@@ -192,8 +216,11 @@ VISION_SCHEMA = probatio.Schema(
         _MODEL_SELECTOR: cv.string,
         probatio.Required(ATTR_PROMPT): cv.string,
         probatio.Optional(ATTR_SYSTEM_PROMPT): cv.string,
+        probatio.Optional(ATTR_SCHEMA): probatio.All(dict, probatio.Length(min=1)),
+        probatio.Optional(ATTR_SCHEMA_NAME): cv.string,
+        probatio.Optional(ATTR_STRICT): cv.boolean,
         probatio.Optional(ATTR_CAMERA_ENTITY_ID): cv.entity_id,
-        probatio.Optional(ATTR_IMAGE_FILE): cv.string,
+        probatio.Optional(ATTR_IMAGE_FILE): _MEDIA_FILE,
         probatio.Optional(ATTR_IMAGE_PATH): cv.string,
         probatio.Optional(ATTR_IMAGE_URL): cv.string,
     }
@@ -210,7 +237,7 @@ OCR_SCHEMA = probatio.Schema(
         ): cv.string,
         probatio.Optional(ATTR_SYSTEM_PROMPT): cv.string,
         probatio.Optional(ATTR_CAMERA_ENTITY_ID): cv.entity_id,
-        probatio.Optional(ATTR_IMAGE_FILE): cv.string,
+        probatio.Optional(ATTR_IMAGE_FILE): _MEDIA_FILE,
         probatio.Optional(ATTR_IMAGE_PATH): cv.string,
         probatio.Optional(ATTR_IMAGE_URL): cv.string,
     }
@@ -220,7 +247,7 @@ _AUDIO_SCHEMA = probatio.Schema(
         _ENTRY_SELECTOR: cv.string,
         _SERVICE_SELECTOR: cv.string,
         _MODEL_SELECTOR: cv.string,
-        probatio.Optional(ATTR_AUDIO_FILE): cv.string,
+        probatio.Optional(ATTR_AUDIO_FILE): _MEDIA_FILE,
         probatio.Optional(ATTR_AUDIO_PATH): cv.string,
         probatio.Optional(ATTR_LANGUAGE): cv.string,
         probatio.Optional(ATTR_PROMPT): cv.string,
@@ -228,6 +255,7 @@ _AUDIO_SCHEMA = probatio.Schema(
 )
 TRANSCRIBE_AUDIO_SCHEMA = _AUDIO_SCHEMA.extend(
     {
+        probatio.Optional("long_recording"): cv.boolean,
         probatio.Optional("response_format"): probatio.In({"json", "verbose_json"}),
         probatio.Optional("timestamp_granularities"): [
             probatio.In({"word", "segment"})
@@ -260,8 +288,26 @@ ServiceHandler = Callable[[ServiceCall], Coroutine[Any, Any, GroqServiceResponse
 
 def _cache_key(namespace: str, data: dict[str, Any]) -> str:
     """Return a stable cache key without exposing raw prompt text."""
+    if image_url := data.get("image_url"):
+        # Avoid a second full data URL in both JSON text and encoded bytes.
+        digest = sha256()
+        for start in range(0, len(image_url), JSON_EXECUTOR_THRESHOLD):
+            chunk = image_url[start : start + JSON_EXECUTOR_THRESHOLD]
+            digest.update(chunk.encode("utf-8", errors="surrogatepass"))
+        data = {**data, "image_url": digest.hexdigest()}
     encoded = json.dumps(data, sort_keys=True, default=str, separators=(",", ":"))
     return f"{namespace}:{sha256(encoded.encode('utf-8')).hexdigest()}"
+
+
+async def _async_cache_key(
+    hass: HomeAssistant, cache: GroqPromptCache, namespace: str, data: dict[str, Any]
+) -> str:
+    """Hash large cache keys within the account's executor budget."""
+    if estimated_json_size_exceeds(
+        data, JSON_EXECUTOR_THRESHOLD, use_encoded_upper_bound=True
+    ):
+        return await cache.async_run_job(hass, partial(_cache_key, namespace), data)
+    return _cache_key(namespace, data)
 
 
 def _domain_data(hass: HomeAssistant) -> dict[str, Any]:
@@ -291,7 +337,13 @@ def _entry_state_matches(
     state = getattr(entry, "state", ConfigEntryState.LOADED)
     if state == ConfigEntryState.LOADED:
         return True
-    return include_setup and getattr(state, "name", None) == "SETUP_IN_PROGRESS"
+    # Runtime data is published only after discovery and registry reservations.
+    # Another account may refresh the dropdown while this one is still loading.
+    return (
+        include_setup
+        and state == ConfigEntryState.SETUP_IN_PROGRESS
+        and getattr(entry, "runtime_data", None) is not None
+    )
 
 
 def _loaded_entries(
@@ -309,9 +361,29 @@ def _loaded_entries(
     ]
 
 
-def _service_matches(service: dict[str, Any], requested: str) -> bool:
-    """Return whether a service subentry matches a requested service selector."""
-    return requested in (service.get(UNIQUE_ID), service.get(CONF_NAME))
+def _select_service(
+    candidates: Iterable[tuple[GroqConfigEntry, dict[str, Any]]],
+    requested: str,
+) -> tuple[GroqConfigEntry, dict[str, Any]] | None:
+    """Prefer stable IDs over display names across the entire requested scope."""
+    id_matches = []
+    alias_matches = []
+    name_matches = []
+    for entry, service in candidates:
+        if service.get(UNIQUE_ID) == requested:
+            id_matches.append((entry, service))
+        elif service.get(LEGACY_SERVICE_ID) == requested:
+            alias_matches.append((entry, service))
+        elif service.get(CONF_NAME) == requested:
+            name_matches.append((entry, service))
+    matches = id_matches or alias_matches or name_matches
+    if len(matches) > 1:
+        raise _service_error(
+            "multiple_services_match",
+            f"Multiple Groq services match service_id: {requested}",
+            service_id=requested,
+        )
+    return matches[0] if matches else None
 
 
 def _entry_from_service_id(
@@ -320,21 +392,17 @@ def _entry_from_service_id(
     requested: str,
 ) -> GroqConfigEntry | None:
     """Return the loaded config entry that owns a selected Groq service."""
-    matched_entry: GroqConfigEntry | None = None
-    for entry in _loaded_entries(hass):
-        runtime = getattr(entry, "runtime_data", None)
-        if any(
-            _service_matches(service, requested)
-            for service in _service_subentries(entry, runtime, service_type)
-        ):
-            if matched_entry is not None:
-                raise _service_error(
-                    "multiple_services_match",
-                    f"Multiple Groq services match service_id: {requested}",
-                    service_id=requested,
-                )
-            matched_entry = entry
-    return matched_entry
+    match = _select_service(
+        (
+            (entry, service)
+            for entry in _loaded_entries(hass)
+            for service in _service_subentries(
+                entry, getattr(entry, "runtime_data", None), service_type
+            )
+        ),
+        requested,
+    )
+    return match[0] if match else None
 
 
 def _entry_from_call(
@@ -351,6 +419,10 @@ def _entry_from_call(
                 "config_entry_not_found",
                 f"Groq config entry not found: {entry_id}",
                 entry_id=entry_id,
+            )
+        if not _entry_state_matches(entry):
+            raise _service_error(
+                "no_loaded_config_entry", "No loaded Groq config entry found"
             )
         return entry
 
@@ -402,15 +474,14 @@ def _service_from_call(
     call: ServiceCall,
     service_type: str,
 ) -> dict[str, Any]:
-    """Resolve an optional service subentry from a service call."""
+    """Resolve a service subentry within the account selected for this action."""
     services = _service_subentries(entry, runtime, service_type)
     requested = call.data.get(ATTR_SERVICE_ID)
     if requested:
-        for service in services:
-            # Accept both the stable subentry id and the user-facing service
-            # name so service calls remain practical from automations.
-            if _service_matches(service, requested):
-                return service
+        if match := _select_service(
+            ((entry, service) for service in services), requested
+        ):
+            return match[1]
         raise _service_error(
             "service_not_found",
             f"Groq {service_type} service not found: {requested}",
@@ -472,6 +543,9 @@ def _ensure_model(
             and entry is not None
             and service_data is not None
             and service_data.get(ATTR_MODEL) == model
+            and runtime.client.can_update_repairs
+            # Retirement already has a service-specific access repair.
+            and not runtime.model_registry.is_retired(model)
         ):
             async_create_model_configuration_issue(
                 hass,
@@ -492,6 +566,7 @@ def _ensure_model(
         and entry is not None
         and service_data is not None
         and service_data.get(ATTR_MODEL) == model
+        and runtime.client.can_update_repairs
     ):
         async_delete_model_configuration_issue(
             hass, entry, service_data, model, feature.value
@@ -512,20 +587,32 @@ def _reasoning_requested(
 
 
 def _request_options(
+    entry: GroqConfigEntry,
     data: dict[str, Any],
     service_data: dict[str, Any] | None = None,
     model_registry: GroqModelRegistry | None = None,
 ) -> GenerationOptions:
-    """Return shared chat completion request options."""
+    """Resolve action, service and account options before normalizing defaults."""
     service_data = service_data or {}
+    saved_body = service_data.get(CONF_REQUEST_BODY_OPTIONS)
+    if CONF_REQUEST_BODY_OPTIONS not in service_data:
+        # Inherit only resettable settings from a legacy account. Do not
+        # forward unrelated account passthrough options to automations.
+        inherited = service_request_body_options(entry, service_data) or {}
+        saved_body = {
+            field: inherited[field]
+            for key in RESETTABLE_TEXT_OPTIONS
+            for field in body_keys_for_option(key)
+            if field in inherited
+        }
+    body = resolve_request_body(data, saved_body)
+    sampling = service_sampling_options(entry, service_data, body, overrides=data)
     return generation_options(
-        {**service_data, **data},
+        {**service_data, **sampling, **data},
         compound_tools=_compound_builtin_tools_option(
             data, service_data, model_registry
         ),
-        extra_body=data.get(
-            ATTR_REQUEST_BODY_OPTIONS, service_data.get(CONF_REQUEST_BODY_OPTIONS)
-        ),
+        extra_body=body,
     )
 
 
@@ -555,16 +642,6 @@ def _compound_builtin_tools_option(
     return []
 
 
-def _coerce_completion_tokens(value: Any) -> int | None:
-    """Return an integer token count from a request option."""
-    if value in (None, ""):
-        return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _ensure_completion_token_limit(
     runtime: GroqRuntimeData,
     request: TextGenerationRequest,
@@ -573,17 +650,7 @@ def _ensure_completion_token_limit(
     limit = runtime.model_registry.completion_token_limit(request.model)
     if limit is None:
         return
-    requested = [_coerce_completion_tokens(request.max_tokens)]
-    if isinstance(request.extra_body, dict):
-        requested.extend(
-            (
-                _coerce_completion_tokens(
-                    request.extra_body.get("max_completion_tokens")
-                ),
-                _coerce_completion_tokens(request.extra_body.get("max_tokens")),
-            )
-        )
-    if any(value is not None and value > limit for value in requested):
+    if any(value > limit for value in completion_token_requests(request)):
         limit_text = f"{limit:,}"
         raise _service_error(
             "completion_token_limit",
@@ -592,37 +659,6 @@ def _ensure_completion_token_limit(
             model=request.model,
             limit=limit_text,
         )
-
-
-def _ensure_request_body_features(
-    runtime: GroqRuntimeData,
-    request: TextGenerationRequest,
-) -> None:
-    """Raise when advanced body options require unsupported model features."""
-    if request.browser_search:
-        response_format = (request.extra_body or {}).get("response_format")
-        if (
-            request.model not in BROWSER_SEARCH_MODELS
-            or isinstance(request, StructuredGenerationRequest)
-            or (
-                isinstance(response_format, dict)
-                and response_format.get("type") in {"json_schema", "json_object"}
-            )
-        ):
-            message = "Browser search requires GPT-OSS without structured output"
-            raise _service_error("request_invalid", message, message=message)
-    if error := compound_builtin_tools_error_message(
-        runtime.model_registry,
-        request.model,
-        request.compound_builtin_tools,
-    ):
-        raise _service_error("request_invalid", error, message=error)
-    if error := request_body_options_error_message(
-        runtime.model_registry,
-        request.model,
-        request.extra_body,
-    ):
-        raise _service_error("request_invalid", error, message=error)
 
 
 def _request_cache_fields(request: TextGenerationRequest) -> dict[str, Any]:
@@ -643,43 +679,55 @@ def _request_cache_fields(request: TextGenerationRequest) -> dict[str, Any]:
     }
 
 
-def _prompt_cache_allowed(runtime: GroqRuntimeData, model: str) -> bool:
+def _prompt_cache_allowed(
+    runtime: GroqRuntimeData,
+    model: str,
+    capability: GroqFeature = GroqFeature.PROMPT_CACHING,
+) -> bool:
     """Return whether local response caching should apply for this model."""
     return runtime.feature_registry.is_enabled(
         GroqFeature.PROMPT_CACHING
-    ) and runtime.model_registry.supports(model, GroqFeature.PROMPT_CACHING)
+    ) and runtime.model_registry.supports(model, capability)
 
 
-def _cache_get(
+async def _cached_response(
+    hass: HomeAssistant,
     runtime: GroqRuntimeData,
     model: str,
     key: str | None,
-) -> GroqServiceResponse | None:
-    """Return a cached response when local response caching is enabled."""
-    if key is None or not _prompt_cache_allowed(runtime, model):
-        return None
-    cached = runtime.prompt_cache.get(key)
-    if cached is None:
-        return None
-    cached["cached"] = True
-    return cached
-
-
-def _cache_set(
-    runtime: GroqRuntimeData,
-    model: str,
-    key: str | None,
-    response: GroqServiceResponse,
-) -> None:
-    """Store a response when local response caching is enabled."""
-    if key is not None and _prompt_cache_allowed(runtime, model):
-        runtime.prompt_cache.set(key, response)
+    generate: Callable[[], Awaitable[GroqServiceResponse]],
+    capability: GroqFeature = GroqFeature.PROMPT_CACHING,
+) -> GroqServiceResponse:
+    """Reuse a response only when the caller selected a cache key."""
+    if key is None or not _prompt_cache_allowed(runtime, model, capability):
+        return await generate()
+    response, cached = await runtime.prompt_cache.async_get_or_create(
+        hass,
+        key,
+        generate,
+        can_store=lambda: _prompt_cache_allowed(runtime, model, capability),
+    )
+    if cached:
+        response["cached"] = True
+    return response
 
 
 def _image_data_url(content: bytes, content_type: str | None) -> str:
     """Return an image data URL from binary content."""
     media_type = content_type or "image/jpeg"
     return f"data:{media_type};base64,{b64encode(content).decode('ascii')}"
+
+
+def _audio_size_error(limit: int) -> ServiceValidationError:
+    """Report the provider limit in MB or the local recording cap in MiB."""
+    size = (
+        f"{limit // 1024**2} MiB"
+        if limit == MAX_RECORDING_BYTES
+        else f"{limit // 1_000_000} MB"
+    )
+    return _service_error(
+        "audio_too_large", f"Selected audio is too large (maximum {size})", limit=size
+    )
 
 
 def _ensure_size_limit(
@@ -727,12 +775,17 @@ async def _ensure_media_access(
     )
 
 
+def _is_inline_image(image_url: str) -> bool:
+    """Check the scheme and media prefix without copying the payload."""
+    return image_url[: len("data:image/")].lower() == "data:image/"
+
+
 def _validate_image_url(image_url: str) -> str:
     """Return a supported image URL or raise a service validation error."""
     parsed = urlparse(image_url)
     if parsed.scheme in {"http", "https"} and parsed.netloc:
         return image_url
-    if parsed.scheme == "data" and image_url.lower().startswith("data:image/"):
+    if parsed.scheme == "data" and _is_inline_image(image_url):
         _validate_data_image_size(image_url)
         return image_url
     raise _service_error(
@@ -893,8 +946,17 @@ async def _image_from_media_source(hass: HomeAssistant, image_file: str) -> str:
     )
 
 
-async def _image_url_from_call(hass: HomeAssistant, call: ServiceCall) -> str:
-    """Resolve the image source selected for a vision service call."""
+@dataclass(frozen=True, slots=True)
+class _DeferredInlineImage:
+    """A direct inline URL that requires validation before generation."""
+
+    url: str
+
+
+async def _image_url_from_call(
+    hass: HomeAssistant, call: ServiceCall, *, defer_inline_validation: bool = False
+) -> str | _DeferredInlineImage:
+    """Resolve the selected source and preserve any pending validation."""
     if camera_image := await _image_from_camera_target(hass, call):
         return camera_image
     if image_file := call.data.get(ATTR_IMAGE_FILE):
@@ -904,6 +966,8 @@ async def _image_url_from_call(hass: HomeAssistant, call: ServiceCall) -> str:
         await _ensure_media_access(hass, call, admin_only=True)
         return await _image_from_local_path(hass, image_path)
     if image_url := call.data.get(ATTR_IMAGE_URL):
+        if defer_inline_validation and _is_inline_image(image_url):
+            return _DeferredInlineImage(image_url)
         return await hass.async_add_executor_job(_validate_image_url, image_url)
     raise _service_error(
         "image_source_required",
@@ -912,7 +976,7 @@ async def _image_url_from_call(hass: HomeAssistant, call: ServiceCall) -> str:
 
 
 async def _audio_from_local_path(
-    hass: HomeAssistant, audio_path: str
+    hass: HomeAssistant, audio_path: str, limit: int | None = None
 ) -> tuple[bytes, str]:
     """Return audio bytes and filename from an allowlisted local path."""
     allowed = await hass.async_add_executor_job(
@@ -938,28 +1002,25 @@ async def _audio_from_local_path(
             f"Local file is not audio: {audio_path}",
             path=audio_path,
         )
+    limit = limit or MAX_AUDIO_BYTES
     size = await hass.async_add_executor_job(lambda: path.stat().st_size)
-    _ensure_size_limit(size, MAX_AUDIO_BYTES, "audio_too_large", "audio")
+    if size > limit:
+        raise _audio_size_error(limit)
     try:
-        content = await hass.async_add_executor_job(
-            read_bounded_file, path, MAX_AUDIO_BYTES
-        )
+        content = await hass.async_add_executor_job(read_bounded_file, path, limit)
     except ValueError as err:
-        raise _service_error(
-            "audio_too_large",
-            "Selected audio is too large",
-            limit_mb=MAX_AUDIO_BYTES // 1024 // 1024,
-        ) from err
+        raise _audio_size_error(limit) from err
     return content, path.name
 
 
 async def _audio_from_media_source(
     hass: HomeAssistant,
     audio_file: str,
+    limit: int | None = None,
 ) -> tuple[bytes, str]:
     """Return audio bytes and filename from Home Assistant media or local path."""
     if not is_media_source_id(audio_file):
-        return await _audio_from_local_path(hass, audio_file)
+        return await _audio_from_local_path(hass, audio_file, limit)
     from homeassistant.components.media_source import Unresolvable
 
     try:
@@ -981,21 +1042,42 @@ async def _audio_from_media_source(
             f"Selected media is not audio: {audio_file}",
             path=audio_file,
         )
-    return await _audio_from_local_path(hass, str(media.path))
+    return await _audio_from_local_path(hass, str(media.path), limit)
 
 
 async def _audio_from_call(hass: HomeAssistant, call: ServiceCall) -> tuple[bytes, str]:
     """Resolve the audio source selected for a speech-to-text action."""
+    limit = MAX_RECORDING_BYTES if call.data.get("long_recording") else MAX_AUDIO_BYTES
     if audio_file := call.data.get(ATTR_AUDIO_FILE):
         await _ensure_media_access(hass, call, admin_only=True)
-        return await _audio_from_media_source(hass, audio_file)
+        return await _audio_from_media_source(hass, audio_file, limit)
     if audio_path := call.data.get(ATTR_AUDIO_PATH):
         await _ensure_media_access(hass, call, admin_only=True)
-        return await _audio_from_local_path(hass, audio_path)
+        return await _audio_from_local_path(hass, audio_path, limit)
     raise _service_error(
         "audio_source_required",
         "Select an audio file or local audio path",
     )
+
+
+def _timed_action(
+    hass: HomeAssistant,
+    execute: Callable[
+        [ServiceCall, GroqConfigEntry, GroqRuntimeData, dict[str, Any]],
+        Awaitable[GroqServiceResponse],
+    ],
+) -> ServiceHandler:
+    """Route a configured action and measure all work on its account."""
+
+    async def handler(call: ServiceCall) -> GroqServiceResponse:
+        service_type = _SERVICE_FIELD_TYPES[call.service]
+        entry, runtime = await _runtime_from_call(hass, call, service_type)
+        with runtime.client.usage.measure(call.service):
+            _ensure_feature(runtime, GroqFeature(service_type))
+            service_data = _service_from_call(entry, runtime, call, service_type)
+            return await execute(call, entry, runtime, service_data)
+
+    return handler
 
 
 def _handle_generate_text(
@@ -1003,10 +1085,12 @@ def _handle_generate_text(
 ) -> ServiceHandler:
     """Build the generate_text service handler."""
 
-    async def handler(call: ServiceCall) -> GroqServiceResponse:
-        entry, runtime = await _runtime_from_call(hass, call, FEATURE_TEXT_GENERATION)
-        _ensure_feature(runtime, GroqFeature.TEXT_GENERATION)
-        service_data = _service_from_call(entry, runtime, call, FEATURE_TEXT_GENERATION)
+    async def execute(
+        call: ServiceCall,
+        entry: GroqConfigEntry,
+        runtime: GroqRuntimeData,
+        service_data: dict[str, Any],
+    ) -> GroqServiceResponse:
         model = _service_value(call, service_data, ATTR_MODEL, DEFAULT_TEXT_MODEL)
         _ensure_model(
             runtime,
@@ -1033,7 +1117,23 @@ def _handle_generate_text(
             and service_data.get(CONF_STRUCTURED_OUTPUTS)
         ):
             schema = service_data.get(CONF_SCHEMA)
-        request: TextGenerationRequest
+        options = _request_options(
+            entry, call.data, service_data, runtime.model_registry
+        )
+        request = TextGenerationRequest(
+            prompt=call.data[ATTR_PROMPT],
+            model=model,
+            system_prompt=_service_value(
+                call,
+                service_data,
+                ATTR_SYSTEM_PROMPT,
+                DEFAULT_SYSTEM_PROMPT,
+            ),
+            **options,
+            service_id=service_data.get(UNIQUE_ID),
+            config_subentry_id=service_data.get(CONF_SUBENTRY_ID),
+            protect_free_tier=_service_protect_free_tier(service_data),
+        )
         if schema:
             # generate_text doubles as the ergonomic entry point for structured
             # outputs when the selected service has a schema configured.
@@ -1045,22 +1145,8 @@ def _handle_generate_text(
                 entry=entry,
                 service_data=service_data,
             )
-            request = StructuredGenerationRequest(
-                prompt=call.data[ATTR_PROMPT],
-                model=model,
-                system_prompt=_service_value(
-                    call,
-                    service_data,
-                    ATTR_SYSTEM_PROMPT,
-                    DEFAULT_SYSTEM_PROMPT,
-                ),
-                **_request_options(
-                    call.data,
-                    service_data,
-                    runtime.model_registry,
-                ),
-                service_id=service_data.get(UNIQUE_ID),
-                protect_free_tier=_service_protect_free_tier(service_data),
+            request = structured_generation_request(
+                request,
                 schema=schema,
                 schema_name=_service_value(
                     call,
@@ -1070,30 +1156,18 @@ def _handle_generate_text(
                 ),
                 strict=_service_value(call, service_data, ATTR_STRICT, False),
             )
-        else:
-            request = TextGenerationRequest(
-                prompt=call.data[ATTR_PROMPT],
-                model=model,
-                system_prompt=_service_value(
-                    call,
-                    service_data,
-                    ATTR_SYSTEM_PROMPT,
-                    DEFAULT_SYSTEM_PROMPT,
-                ),
-                **_request_options(
-                    call.data,
-                    service_data,
-                    runtime.model_registry,
-                ),
-                service_id=service_data.get(UNIQUE_ID),
-                protect_free_tier=_service_protect_free_tier(service_data),
-            )
         _ensure_completion_token_limit(runtime, request)
-        _ensure_request_body_features(runtime, request)
-        if error := request_context_window_error(runtime.model_registry, request):
+        validate_generation_options(
+            runtime.model_registry, request, service_action=True
+        )
+        if error := await async_request_context_window_error(
+            hass, runtime.model_registry, request
+        ):
             raise _service_error("request_invalid", error, message=error)
         key = (
-            _cache_key(
+            await _async_cache_key(
+                hass,
+                runtime.prompt_cache,
                 "text_generation",
                 {
                     "service_id": service_data.get(UNIQUE_ID),
@@ -1111,14 +1185,12 @@ def _handle_generate_text(
             and _prompt_cache_allowed(runtime, request.model)
             else None
         )
-        if cached := _cache_get(runtime, request.model, key):
-            return cached
 
-        if isinstance(request, StructuredGenerationRequest):
-            response = await runtime.client.async_generate_structured(request)
-        else:
+        async def generate() -> GroqServiceResponse:
+            if isinstance(request, StructuredGenerationRequest):
+                return await runtime.client.async_generate_structured(request)
             result = await runtime.client.async_generate_text(request)
-            response = {
+            return {
                 "text": result.text,
                 "reasoning": result.reasoning,
                 "executed_tools": result.executed_tools or [],
@@ -1128,10 +1200,10 @@ def _handle_generate_text(
                 "usage": result.usage,
                 "cached": False,
             }
-        _cache_set(runtime, request.model, key, response)
-        return response
 
-    return handler
+        return await _cached_response(hass, runtime, request.model, key, generate)
+
+    return _timed_action(hass, execute)
 
 
 def _handle_generate_structured(hass: HomeAssistant) -> ServiceHandler:
@@ -1144,12 +1216,12 @@ def _handle_vision(
 ) -> ServiceHandler:
     """Build a vision response action with its capability and cache namespace."""
 
-    async def handler(call: ServiceCall) -> GroqServiceResponse:
-        entry, runtime = await _runtime_from_call(hass, call, FEATURE_IMAGE_RECOGNITION)
-        _ensure_feature(runtime, GroqFeature.VISION)
-        service_data = _service_from_call(
-            entry, runtime, call, FEATURE_IMAGE_RECOGNITION
-        )
+    async def execute(
+        call: ServiceCall,
+        entry: GroqConfigEntry,
+        runtime: GroqRuntimeData,
+        service_data: dict[str, Any],
+    ) -> GroqServiceResponse:
         model = _service_value(call, service_data, ATTR_MODEL, DEFAULT_VISION_MODEL)
         _ensure_model(
             runtime,
@@ -1159,17 +1231,50 @@ def _handle_vision(
             entry=entry,
             service_data=service_data,
         )
+        schema = call.data.get(ATTR_SCHEMA)
+        if schema is None and (
+            call.data.get(ATTR_STRICT) or ATTR_SCHEMA_NAME in call.data
+        ):
+            raise _service_error(
+                "schema_required", "Provide a schema or remove strict and schema_name"
+            )
+        if schema is not None:
+            _ensure_model(runtime, model, GroqFeature.STRUCTURED_OUTPUTS)
+        # Vision caches store the local response for an image and prompt.
+        # They do not require provider-side text prompt caching.
+        cacheable = service_prompt_caching(
+            entry, service_data
+        ) and _prompt_cache_allowed(runtime, model, feature)
+        source = await _image_url_from_call(
+            hass, call, defer_inline_validation=cacheable
+        )
         request = VisionRequest(
             prompt=call.data[ATTR_PROMPT],
             model=model,
             system_prompt=_service_value(call, service_data, ATTR_SYSTEM_PROMPT),
-            image_url=await _image_url_from_call(hass, call),
+            image_url=(
+                source.url if isinstance(source, _DeferredInlineImage) else source
+            ),
             service_id=service_data.get(UNIQUE_ID),
+            config_subentry_id=service_data.get(CONF_SUBENTRY_ID),
             protect_free_tier=_service_protect_free_tier(service_data),
         )
+        structured = None
+        if schema is not None:
+            structured = structured_generation_request(
+                request,
+                schema,
+                call.data.get(ATTR_SCHEMA_NAME, "response"),
+                strict=call.data.get(ATTR_STRICT, False),
+            )
+        if error := await async_request_context_window_error(
+            hass, runtime.model_registry, structured or request
+        ):
+            raise _service_error("request_invalid", error, message=error)
         key = (
-            await hass.async_add_executor_job(
-                _cache_key,
+            await _async_cache_key(
+                hass,
+                runtime.prompt_cache,
                 namespace,
                 {
                     "service_id": service_data.get(UNIQUE_ID),
@@ -1177,26 +1282,35 @@ def _handle_vision(
                     "prompt": request.prompt,
                     "system_prompt": request.system_prompt,
                     "image_url": request.image_url,
+                    "schema": schema,
+                    "schema_name": call.data.get(ATTR_SCHEMA_NAME),
+                    "strict": call.data.get(ATTR_STRICT),
                 },
             )
-            if service_prompt_caching(entry, service_data)
-            and _prompt_cache_allowed(runtime, request.model)
+            if cacheable
             else None
         )
-        if cached := _cache_get(runtime, request.model, key):
-            return cached
 
-        result = await runtime.client.async_analyze_image(request)
-        response = {
-            "text": result.text,
-            "model": result.model,
-            "usage": result.usage,
-            "cached": False,
-        }
-        _cache_set(runtime, request.model, key, response)
-        return response
+        async def generate() -> GroqServiceResponse:
+            # Only a successful generation can populate this exact input key.
+            # The shared worker validates once even for overlapping misses.
+            if isinstance(source, _DeferredInlineImage):
+                await hass.async_add_executor_job(_validate_image_url, source.url)
+            if structured is not None:
+                return await runtime.client.async_generate_structured(structured)
+            result = await runtime.client.async_analyze_image(request)
+            return {
+                "text": result.text,
+                "model": result.model,
+                "usage": result.usage,
+                "cached": False,
+            }
 
-    return handler
+        return await _cached_response(
+            hass, runtime, request.model, key, generate, feature
+        )
+
+    return _timed_action(hass, execute)
 
 
 def _handle_analyze_image(hass: HomeAssistant) -> ServiceHandler:
@@ -1214,10 +1328,12 @@ def _handle_transcribe_audio(
 ) -> ServiceHandler:
     """Build the transcribe_audio service handler."""
 
-    async def handler(call: ServiceCall) -> GroqServiceResponse:
-        entry, runtime = await _runtime_from_call(hass, call, FEATURE_SPEECH_TO_TEXT)
-        _ensure_feature(runtime, GroqFeature.SPEECH_TO_TEXT)
-        service_data = _service_from_call(entry, runtime, call, FEATURE_SPEECH_TO_TEXT)
+    async def execute(
+        call: ServiceCall,
+        entry: GroqConfigEntry,
+        runtime: GroqRuntimeData,
+        service_data: dict[str, Any],
+    ) -> GroqServiceResponse:
         model = (
             call.data.get(ATTR_MODEL, "whisper-large-v3")
             if translate
@@ -1245,7 +1361,10 @@ def _handle_transcribe_audio(
             entry=entry,
             service_data=service_data,
         )
-        audio, filename = await _audio_from_call(hass, call)
+        long_recording = call.data.get("long_recording", False)
+        if long_recording and response_format != "json":
+            message = "Long recordings require JSON without timestamps"
+            raise _service_error("long_recording_format", message)
         language = (
             "en"
             if translate
@@ -1256,9 +1375,7 @@ def _handle_transcribe_audio(
                 service_data.get(CONF_LANGUAGE, DEFAULT_STT_LANGUAGE),
             )
         )
-        kwargs = dict(
-            audio=audio,
-            filename=filename,
+        kwargs: dict[str, Any] = dict(
             model=model,
             language=language,
             # Translation prompts must be in English, unlike the saved prompt,
@@ -1269,20 +1386,45 @@ def _handle_transcribe_audio(
                 else _service_value(call, service_data, ATTR_PROMPT)
             ),
             service_id=service_data.get(UNIQUE_ID),
+            config_subentry_id=service_data.get(CONF_SUBENTRY_ID),
             protect_free_tier=_service_protect_free_tier(service_data),
         )
-        if translate or response_format == "verbose_json":
-            result = await runtime.client.async_transcribe_audio_result(
-                **kwargs,
-                response_format=response_format,
-                timestamp_granularities=granularities,
-                translate=translate,
-            )
-        else:
-            result = {"text": await runtime.client.async_transcribe_audio(**kwargs)}
+        # Limit concurrent decoded buffers before reading any large files.
+        async with (
+            runtime.client.audio_resource_budget.recording_slot()
+            if long_recording
+            else nullcontext()
+        ):
+            if long_recording:
+                runtime.client.ensure_open()
+            audio, filename = await _audio_from_call(hass, call)
+            if long_recording:
+                result = {
+                    "text": await async_transcribe_recording(
+                        hass,
+                        audio,
+                        runtime.client,
+                        kwargs,
+                    )
+                }
+            elif translate or response_format == "verbose_json":
+                result = await runtime.client.async_transcribe_audio_result(
+                    audio=audio,
+                    filename=filename,
+                    **kwargs,
+                    response_format=response_format,
+                    timestamp_granularities=granularities,
+                    translate=translate,
+                )
+            else:
+                result = {
+                    "text": await runtime.client.async_transcribe_audio(
+                        audio=audio, filename=filename, **kwargs
+                    )
+                }
         return {"model": model, "language": language, "filename": filename, **result}
 
-    return handler
+    return _timed_action(hass, execute)
 
 
 def _entry_label(entry: GroqConfigEntry) -> str:
@@ -1325,7 +1467,16 @@ def _service_options(
                         "value": service_id,
                     }
                 )
+    counts = Counter(option["label"] for option in options)
+    for option in options:
+        if counts[option["label"]] > 1:
+            option["label"] += f" [{option['value']}]"
     return sorted(options, key=lambda option: option["label"])
+
+
+def _select_with_custom_value(options: list[dict[str, str]]) -> dict[str, Any]:
+    """Build a dropdown that also accepts manually entered values."""
+    return {"select": {"custom_value": True, "options": options}}
 
 
 def _apply_service_options(
@@ -1337,12 +1488,7 @@ def _apply_service_options(
     field = updated.get("fields", {}).get(ATTR_SERVICE_ID)
     if not field:
         return updated
-    field["selector"] = {
-        "select": {
-            "custom_value": True,
-            "options": options,
-        }
-    }
+    field["selector"] = _select_with_custom_value(options)
     return updated
 
 
@@ -1365,16 +1511,13 @@ async def async_update_service_descriptions(
         for service_type in set(_SERVICE_FIELD_TYPES.values())
     }
     for service_name, service_type in _SERVICE_FIELD_TYPES.items():
-        description = descriptions[service_name]
-        service_helper.async_set_service_schema(
-            hass,
-            DOMAIN,
-            service_name,
-            _apply_service_options(
-                description,
-                options_by_type[service_type],
-            ),
+        description = _apply_service_options(
+            descriptions[service_name], options_by_type[service_type]
         )
+        if service_name == SERVICE_TRANSCRIBE_AUDIO:
+            language = description["fields"][ATTR_LANGUAGE]
+            language["selector"] = _select_with_custom_value(STT_LANGUAGE_OPTIONS)
+        service_helper.async_set_service_schema(hass, DOMAIN, service_name, description)
 
 
 def _handle_clear_cache(hass: HomeAssistant) -> ServiceHandler:
@@ -1394,12 +1537,15 @@ def _handle_list_models(hass: HomeAssistant) -> ServiceHandler:
 
     async def handler(call: ServiceCall) -> GroqServiceResponse:
         _ensure_config_entry_id(call)
-        _entry, runtime = await _runtime_from_call(hass, call)
+        entry, runtime = await _runtime_from_call(hass, call)
         if call.data.get(ATTR_REFRESH):
-            runtime.model_registry = GroqModelRegistry(
-                await runtime.client.async_list_models(),
-                include_built_ins=False,
+            runtime.model_registry.replace_discovered(
+                await runtime.client.async_list_models()
             )
+            if runtime.client.can_update_repairs:
+                async_reconcile_entry_issues(
+                    hass, entry, model_registry=runtime.model_registry
+                )
         return {
             "models": [
                 model.as_dict()

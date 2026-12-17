@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Entidades a monitorizar para disponibilidade. São totalmente monitorizadas e incluídas em todos os KPIs e alertas.",
-          "non_essential_entities": "Entidades que não afetam a pontuação de saúde do grupo. Visíveis no cartão e contadas nos totais, mas excluídas de todos os KPIs (disponibilidade %, contagem offline, MTBF, MTTR) e nunca ativam alertas. Use para dispositivos onde o tempo de inatividade é aceitável — uma TV, uma impressora, um dispositivo sazonal."
+          "non_essential_entities": "Entidades que não afetam a pontuação de saúde do grupo. Visíveis no cartão e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. Use para dispositivos onde o tempo de inatividade é aceitável — uma TV, uma impressora, um dispositivo sazonal."
         }
       },
       "combined": {
@@ -26,6 +26,19 @@
         "description": "Selecione como cada grupo deve ser classificado: Não incluído, Incluído com as definições próprias do grupo, ou substituído para Essencial ou Não Essencial.",
         "data": {
           "combined_name": "Nome do Grupo Combinado"
+        }
+      },
+      "label_group": {
+        "title": "Criar Grupo por Etiquetas",
+        "description": "Monitorize todas as entidades que tenham uma etiqueta. A composição do grupo atualiza-se automaticamente à medida que adiciona ou remove a etiqueta em entidades e dispositivos.",
+        "data": {
+          "group_name": "Nome do Grupo",
+          "labels": "Etiquetas a Monitorizar",
+          "non_essential_label": "Etiquetas de Não Essencial"
+        },
+        "data_description": {
+          "labels": "Todas as entidades que tenham uma destas etiquetas — diretamente ou através do seu dispositivo — são monitorizadas. O grupo volta a resolver-se automaticamente quando adiciona ou remove etiquetas em entidades e dispositivos.",
+          "non_essential_label": "As entidades com qualquer uma destas etiquetas são monitorizadas como não essenciais: exibidas e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. São adicionadas como membros mesmo sem uma etiqueta principal. Deixe vazio para tratar todos os membros como essenciais."
         }
       },
       "monitoring": {
@@ -79,7 +92,8 @@
       "not_enough_groups_selected": "Selecione pelo menos dois grupos para combinar.",
       "duplicate_entities": "A mesma entidade não pode aparecer em ambas as listas. Remova os duplicados antes de guardar.",
       "collapse_requires_device_names": "Agrupar entidades por dispositivo requer que «Mostrar nomes de dispositivo» esteja ativado.",
-      "already_configured": "Já existe um grupo com este nome."
+      "already_configured": "Já existe um grupo com este nome.",
+      "no_labels": "Deve selecionar pelo menos uma etiqueta."
     },
     "abort": {
       "already_configured": "Já existe um grupo com este nome.",
@@ -94,6 +108,8 @@
         "data": {
           "entities": "Entidades a Monitorizar",
           "non_essential_entities": "Entidades não essenciais",
+          "labels": "Etiquetas a Monitorizar",
+          "non_essential_label": "Etiquetas de Não Essencial",
           "bad_states": "Estados considerados offline",
           "cooldown": "Tempo de espera (segundos)",
           "staleness_threshold": "Limiar de inatividade (minutos, 0 = desativado)",
@@ -106,7 +122,9 @@
           "signal_enabled": "Ativar monitorização da intensidade do sinal"
         },
         "data_description": {
-          "non_essential_entities": "Entidades exibidas e contadas no cartão, mas excluídas de todos os KPIs (contagem offline, disponibilidade %, MTBF, MTTR) e alertas. Útil para dispositivos que se espera que estejam offline (TV em standby, impressora desligada entre tarefas).",
+          "non_essential_entities": "Entidades que não afetam a pontuação de saúde do grupo. Visíveis no cartão e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. Use para dispositivos onde o tempo de inatividade é aceitável — uma TV, uma impressora, um dispositivo sazonal.",
+          "labels": "Todas as entidades que tenham uma destas etiquetas — diretamente ou através do seu dispositivo — são monitorizadas. O grupo volta a resolver-se automaticamente quando adiciona ou remove etiquetas em entidades e dispositivos.",
+          "non_essential_label": "As entidades com qualquer uma destas etiquetas são monitorizadas como não essenciais: exibidas e contadas nos totais, mas excluídas da disponibilidade %, da contagem offline, do MTBF, do MTTR e dos sensores de problema principais (que têm versões não essenciais separadas). Os eventos continuam a ser disparados para elas neste grupo; os grupos combinados retransmitem apenas entidades essenciais. São adicionadas como membros mesmo sem uma etiqueta principal. Deixe vazio para tratar todos os membros como essenciais.",
           "bad_states": "Estados de entidade que indicam que uma entidade está offline (ex. unavailable, unknown).",
           "cooldown": "Quanto tempo (em segundos) uma entidade deve permanecer num estado mau antes de ser marcada como offline. Evita falsos alarmes por desconexões breves.",
           "staleness_threshold": "Se uma entidade não mudou de estado durante este número de minutos, é marcada como degradada. Defina 0 para desativar.",
@@ -145,7 +163,9 @@
       "collapse_requires_device_names": "Agrupar entidades por dispositivo requer que «Mostrar nomes de dispositivo» esteja ativado.",
       "already_configured": "Já existe um grupo com este nome.",
       "empty_group_name": "O nome do grupo não pode estar vazio.",
-      "not_enough_groups_selected": "Selecione pelo menos dois grupos para combinar."
+      "not_enough_groups_selected": "Selecione pelo menos dois grupos para combinar.",
+      "no_labels": "Deve selecionar pelo menos uma etiqueta.",
+      "no_entities": "Deve selecionar pelo menos uma entidade."
     },
     "abort": {
       "not_enough_groups": "Este grupo combinado já não tem grupos de origem suficientes carregados. Adicione mais grupos primeiro."
@@ -284,7 +304,8 @@
     "entry_type": {
       "options": {
         "group": "Monitorizar entidades",
-        "combined_group": "Combinar grupos"
+        "combined_group": "Combinar grupos",
+        "label_group": "Monitorizar por etiqueta"
       }
     },
     "combined_group_override": {

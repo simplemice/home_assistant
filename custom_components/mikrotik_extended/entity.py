@@ -64,9 +64,24 @@ _LOGGER = getLogger(__name__)
 # confirm the match. WireGuard peers are deliberately absent: the public key
 # is not unique across interfaces, so a match there could bind a switch to a
 # different peer.
-REBIND_DATA_PATHS = frozenset({"nat", "mangle", "routing_rules", "filter", "raw", "queue"})
+REBIND_DATA_PATHS = frozenset({"nat", "mangle", "routing_rules", "filter", "raw", "queue", "ipv6_filter", "ipv6_raw", "ipv6_nat", "ipv6_mangle"})
 
-_FIREWALL_GROUPS = {"NAT", "Mangle", "Filter", "Raw", "Routing Rules"}
+# Stores where an entity stands for one row of a router menu, and where a row
+# that has left the menu is gone for good: the firewall and routing rules,
+# the simple queues, the netwatch probes, the WireGuard peers and the
+# interface list members. An entity there is unavailable from the first read
+# without its row, and removed once the row has left the store and three
+# reads have passed without it. Stores with
+# removal rules of their own (interfaces, hosts, routes, the LTE modem) and
+# stores whose rows come and go in normal operation (addresses, containers
+# during an upgrade, script variables) are deliberately not listed.
+# How many reads in a row an entity's row has to be missing before the
+# entity is removed; the same number the stores keep a missing row for.
+READS_BEFORE_REMOVAL = 3
+
+ROW_BOUND_DATA_PATHS = REBIND_DATA_PATHS | {"netwatch", "wireguard_peers", "interface_list_member"}
+
+_FIREWALL_GROUPS = {"NAT", "Mangle", "Filter", "Raw", "Routing Rules", "IPv6 Filter", "IPv6 Raw", "IPv6 NAT", "IPv6 Mangle"}
 _IFACE_TYPE_CATEGORY = {
     "ether": "port",
     "vlan": "vlan",
@@ -252,10 +267,19 @@ def _cleanup_orphans(hass, platform, config_entry) -> None:
 
     device_registry = dr.async_get(hass)
     for device_entry in dr.async_entries_for_config_entry(device_registry, config_entry.entry_id):
-        device_entities = er.async_entries_for_device(entity_registry, device_entry.id, include_disabled_entities=True)
-        if not device_entities:
-            _LOGGER.debug("Removing empty device %s", device_entry.name)
-            device_registry.async_remove_device(device_entry.id)
+        _remove_device_without_entities(hass, device_entry.id)
+
+
+def _remove_device_without_entities(hass, device_id) -> None:
+    """Remove a device that no entity, enabled or disabled, belongs to any more."""
+    device_registry = dr.async_get(hass)
+    device_entry = device_registry.async_get(device_id) if device_id else None
+    if device_entry is None:
+        return
+    if er.async_entries_for_device(er.async_get(hass), device_id, include_disabled_entities=True):
+        return
+    _LOGGER.debug("Removing empty device %s", device_entry.name)
+    device_registry.async_remove_device(device_id)
 
 
 async def async_add_entities(hass: HomeAssistant, config_entry: ConfigEntry, dispatcher: dict[str, Callable]):
@@ -342,7 +366,7 @@ _MikrotikCoordinatorT = TypeVar(
 # ---------------------------
 #   MikrotikEntity
 # ---------------------------
-def raise_write_failed(coordinator, target: str) -> None:
+def raise_write_failed(coordinator, target: str, reason: str | None = None) -> None:
     """A write returned False: tell the user, not just the log.
 
     A service call that silently reports success while the router kept its
@@ -355,10 +379,10 @@ def raise_write_failed(coordinator, target: str) -> None:
     through". Either way the details are already in the log, where they
     happened.
     """
-    reason = getattr(coordinator.api, "last_write_failure", None)
+    reason = reason or getattr(coordinator.api, "last_write_failure", None)
     if reason == "refused":
         key = "write_refused"
-    elif reason in ("connection lost", "script error"):
+    elif reason in ("connection lost", "script error", "timed out"):
         key = "write_unconfirmed"
     else:
         key = "write_failed"
@@ -393,6 +417,7 @@ class MikrotikEntity(CoordinatorEntity[_MikrotikCoordinatorT], Entity):
         self._config_entry = self.coordinator.config_entry
         self._attr_extra_state_attributes = {ATTR_ATTRIBUTION: ATTRIBUTION}
         self._uid = uid
+        self._reads_without_row = 0
         self._data = coordinator.data[self.entity_description.data_path]
         if self._uid:
             self._data = coordinator.data[self.entity_description.data_path][self._uid]
@@ -417,13 +442,100 @@ class MikrotikEntity(CoordinatorEntity[_MikrotikCoordinatorT], Entity):
                 new_uid = self._replacement_uid(path_data, stale)
                 if new_uid is not None:
                     self._uid = new_uid
-                elif self._uid not in path_data:
-                    return
+                else:
+                    # A cycle that failed read nothing, so it is no read
+                    # without the row either.
+                    if self.coordinator.last_update_success:
+                        self._reads_without_row += 1
+                    if self._uid not in path_data:
+                        if self.entity_description.data_path in ROW_BOUND_DATA_PATHS:
+                            # Most rows are only dropped from the store after
+                            # three reads. One that a reader drops at once,
+                            # a list member moved to another list, is given
+                            # the same three reads here before the entity
+                            # and what the user set on it are removed.
+                            if self._reads_without_row >= READS_BEFORE_REMOVAL:
+                                self._async_remove_gone()
+                            else:
+                                self.async_write_ha_state()
+                        return
+            if self._uid in path_data and self._uid not in stale:
+                self._reads_without_row = 0
             self._data = path_data[self._uid]
         else:
             self._data = path_data
         self._attr_name = self.custom_name
         super()._handle_coordinator_update()
+
+    def _row_is_gone(self) -> bool:
+        """True from the first read that did not bring this entity's row.
+
+        Only in the stores where a missing row means the object was removed
+        on the router. The row may still be in the store, kept for a few
+        reads in case the read was incomplete, but the RouterOS id it holds
+        can by then belong to something else, so it is no longer shown as a
+        state and never written to.
+        """
+        path = self.entity_description.data_path
+        if not self._uid or path not in ROW_BOUND_DATA_PATHS:
+            return False
+        path_data = (self.coordinator.data or {}).get(path)
+        if path_data is None:
+            return False
+        if self._uid not in path_data:
+            return True
+        get_counters = getattr(self.coordinator, "_get_stale_counters", None)
+        return self._uid in (get_counters(path) if get_counters else {})
+
+    @property
+    def available(self) -> bool:
+        """Return True while the router can be read and still has the row."""
+        return super().available and not self._row_is_gone()
+
+    def _row_with_unique_id(self, unique_id: str) -> bool:
+        """True when a row on the router, one no entity stands for yet, is due ``unique_id``."""
+        path = self.entity_description.data_path
+        reference = self.entity_description.data_reference
+        get_counters = getattr(self.coordinator, "_get_stale_counters", None)
+        stale = get_counters(path) if get_counters else {}
+        claimed = {getattr(other, "_uid", None) for other in self.platform.entities.values() if other is not self and getattr(other, "entity_description", None) is self.entity_description}
+        prefix = f"{self._config_entry.entry_id}-{self.entity_description.key}-"
+        for uid, vals in (self.coordinator.data.get(path) or {}).items():
+            if uid in stale or uid in claimed:
+                continue
+            if f"{prefix}{slugify(str(vals.get(reference, '')).lower())}" == unique_id:
+                return True
+        return False
+
+    @callback
+    def _async_remove_gone(self) -> None:
+        """Take the entity out of Home Assistant: its row has left the router for good.
+
+        The registry entry goes with it, as it would at the next reload, and
+        so does the device once nothing belongs to it. Home Assistant removes
+        the entity object itself when its registry entry is removed, which
+        also clears the platform's record of it, so the same object coming
+        back on the router is added as a new entity.
+        """
+        self.async_write_ha_state()
+        if self.platform is None:
+            # Never added to Home Assistant, so there is nothing to take out.
+            return
+        registry = er.async_get(self.hass)
+        entry = registry.async_get(self.entity_id)
+        if entry is None or self._row_with_unique_id(entry.unique_id):
+            # Another row is due the unique id this entity is registered
+            # under: a WireGuard peer added again with its key, a rule
+            # re-created under its comment with other contents. The entity
+            # object goes, the registry entry stays, and the platform gives
+            # it to that row on the next cycle, which is also what a restart
+            # would do. The entity id, the name and the area the user set
+            # are kept that way.
+            self.hass.async_create_task(self.async_remove())
+            return
+        _LOGGER.debug("Removing %s, it is gone from the router", self.entity_id)
+        registry.async_remove(self.entity_id)
+        _remove_device_without_entities(self.hass, entry.device_id)
 
     def _replacement_uid(self, path_data, stale) -> str | None:
         """Find the live store key of a re-created record by its uniq-id."""
@@ -655,8 +767,14 @@ class MikrotikEntity(CoordinatorEntity[_MikrotikCoordinatorT], Entity):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        """Return the state attributes."""
-        attributes = super().extra_state_attributes
+        """Return the state attributes.
+
+        Built anew on every read. The base class hands out the one dict the
+        entity keeps, and adding to that left an attribute in place after its
+        field was gone from the router: a host that had left the hotspot was
+        still shown as authorized.
+        """
+        attributes = dict(super().extra_state_attributes or {})
         for variable in self.entity_description.data_attributes_list:
             if variable in self._data:
                 attributes[format_attribute(variable)] = self._data[variable]

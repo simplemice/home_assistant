@@ -123,16 +123,15 @@ trigger:
 variables:
   device_ids: !input awtrix_displays
   devices: >-
-    {% macro get_device(device_id) %}
-      {{ states((device_entities(device_id) | select('search','device_topic') | list)[0] | default('unknown')) }}
-    {% endmacro %}
-
     {% set ns = namespace(devices=[]) %}
     {% for device_id in device_ids %}
-      {% set device=get_device(device_id)|replace(' ','')|replace('\n','') %}
-      {% set ns.devices = ns.devices + [ device ] %}
+      {% for topic in device_entities(device_id) | select('search','device_topic') %}
+        {% if has_value(topic) %}
+          {% set ns.devices = ns.devices + [ states(topic) | replace(' ','') ] %}
+        {% endif %}
+      {% endfor %}
     {% endfor %}
-    {{ ns.devices | reject('match','unavailable|unknown') | list }}
+    {{ ns.devices }}
   my_sensor: !input my_sensor
   graph_type: !input graph_type
   autoscale: !input autoscale

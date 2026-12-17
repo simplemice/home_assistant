@@ -65,7 +65,9 @@
           "sensor_containers": "容器传感器",
           "sensor_environment": "环境变量传感器",
           "sensor_filter": "过滤器开关",
+          "sensor_interface_lists": "接口列表成员开关",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 防火墙开关",
           "sensor_kidcontrol": "儿童控制",
           "sensor_lte": "LTE / 5G 调制解调器传感器",
           "sensor_mangle": "Mangle 开关",
@@ -90,7 +92,9 @@
           "sensor_containers": "每个容器一个传感器和开关，用于监控并启动/停止类 Docker 容器。",
           "sensor_environment": "RouterOS 环境变量的传感器。",
           "sensor_filter": "每条过滤规则一个开关，可从 HA 启用/禁用防火墙过滤规则。警告：每条过滤规则创建一个实体。",
+          "sensor_interface_lists": "每个接口列表成员一个开关，可从 HA 启用/禁用该成员。警告：每个接口列表成员创建一个实体。",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "每条 IPv6 防火墙规则（filter、raw、NAT 和 mangle）一个开关，可从 HA 启用/禁用该规则。警告：每条 IPv6 防火墙规则创建一个实体。",
           "sensor_kidcontrol": "Kid Control 设备配置文件的开关（暂停/恢复上网）。",
           "sensor_lte": "每个 LTE 或 5G 调制解调器的传感器：运营商、接入技术、信号水平（RSSI、RSRP、RSRQ、SINR、CQI）和频段。每次轮询每个调制解调器多一次查询；没有调制解调器的路由器不会被查询。",
           "sensor_mangle": "每条 Mangle 规则一个开关，可从 HA 启用/禁用数据包标记规则。警告：每条 Mangle 规则创建一个实体。",
@@ -187,7 +191,9 @@
           "sensor_containers": "容器传感器",
           "sensor_environment": "环境变量传感器",
           "sensor_filter": "过滤器开关",
+          "sensor_interface_lists": "接口列表成员开关",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 防火墙开关",
           "sensor_kidcontrol": "儿童控制",
           "sensor_lte": "LTE / 5G 调制解调器传感器",
           "sensor_mangle": "Mangle 开关",
@@ -212,7 +218,9 @@
           "sensor_containers": "每个容器一个传感器和开关，用于监控并启动/停止类 Docker 容器。",
           "sensor_environment": "RouterOS 环境变量的传感器。",
           "sensor_filter": "每条过滤规则一个开关，可从 HA 启用/禁用防火墙过滤规则。警告：每条过滤规则创建一个实体。",
+          "sensor_interface_lists": "每个接口列表成员一个开关，可从 HA 启用/禁用该成员。警告：每个接口列表成员创建一个实体。",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "每条 IPv6 防火墙规则（filter、raw、NAT 和 mangle）一个开关，可从 HA 启用/禁用该规则。警告：每条 IPv6 防火墙规则创建一个实体。",
           "sensor_kidcontrol": "Kid Control 设备配置文件的开关（暂停/恢复上网）。",
           "sensor_lte": "每个 LTE 或 5G 调制解调器的传感器：运营商、接入技术、信号水平（RSSI、RSRP、RSRQ、SINR、CQI）和频段。每次轮询每个调制解调器多一次查询；没有调制解调器的路由器不会被查询。",
           "sensor_mangle": "每条 Mangle 规则一个开关，可从 HA 启用/禁用数据包标记规则。警告：每条 Mangle 规则创建一个实体。",
@@ -249,6 +257,10 @@
       "title": "{host} 的 API 权限不足",
       "description": "RouterOS 用户 **{username}** 在路由器 **{host}** 上缺少以下权限：**{missing}**。\n\n部分集成功能将无法使用（开关、重启按钮、Kid Control 自动设置）。要修复此问题，请在路由器上将缺少的策略添加到用户组：\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "{host} 上存在无法区分的规则",
+      "description": "路由器 **{host}** 的 **{menus}** 中有内容完全相同或注释相同的规则。Home Assistant 只能用一个编号来区分它们的开关，编号按首次发现这些规则的顺序分配。\n\n即使 Home Assistant 重启，编号也会保留在对应的规则上。只有当规则在路由器上被重新创建（例如重置配置或恢复备份之后），或者已保存的编号丢失时，开关控制的才可能不是原来那条规则。\n\n请在路由器上为这些规则分别设置各自的注释。这样开关就会一直对应各自的规则，此提示也会消失。"
+    },
     "encoding_entity_ids": {
       "title": "实体 ID 仍包含无法识别的文本 ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} 拒绝了对 {target} 的更改。路由器给出的原因在日志中。"

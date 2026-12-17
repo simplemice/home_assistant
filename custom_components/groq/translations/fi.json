@@ -47,35 +47,25 @@
             "wrong_api_key": "Virheellinen API-avain. Anna kelvollinen API-avain.",
             "invalid_url": "Virheellinen URL. Anna kelvollinen URL.",
             "invalid_enabled_features": "Yhtä tai useampaa valittua ominaisuutta ei tueta.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "Valittu malli ei tue päättelyvaihtoehtoja.",
-            "unsupported_prompt_caching_model": "Valittu malli ei tue paikallista vastausten välimuistia.",
-            "unsupported_structured_outputs_model": "Valittu malli ei tue strukturoituja lähtöjä.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "Pyynnön lisäasetukset eivät voi ohittaa mallia, viestejä tai streamia. Käytä sen sijaan erityisiä kenttiä.",
-            "max_completion_tokens_exceeded": "Valittu malli ei tue niin montaa enimmäissuoritustunnusta.",
-            "invalid_voice": "Valittu ääni ei ole käytettävissä valitulle mallille.",
-            "select_voice_for_model": "Valitse ääni valitulle mallille.",
             "required": "Tämä kenttä on pakollinen.",
             "unknown": "Odottamaton virhe API-avaimen vahvistamisessa. Yritä uudelleen.",
-            "unknown_error": "Odottamaton virhe – yritä uudelleen.",
-            "ffmpeg_required": "Asenna ffmpeg ottaaksesi tämän asetuksen käyttöön.",
-            "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Odottamaton virhe – yritä uudelleen."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Ei voitu muodostaa yhteyttä Groq:hen. Tarkista verkkoyhteytesi ja yritä uudelleen.",
+            "duplicate_api_key": "Toinen Groq-tili käyttää jo tätä API-avainta.",
+            "invalid_auth": "Virheellinen Groq API -avain. Anna kelvollinen avain.",
+            "unknown": "Odottamaton virhe API-avaimen vahvistamisessa. Yritä uudelleen."
+        },
         "step": {
             "init": {
                 "title": "Määritä Groq-asetukset",
                 "data": {
-                    "api_key": "Groq API -avain"
+                    "api_key": "Groq API -avain",
+                    "reset_sample_rate": "Käytä oletusnäytteenottotaajuutta",
+                    "reset_speed": "Käytä oletusnopeutta"
                 },
                 "data_description": {
                     "api_key": "Valinnainen korvaava API-avain tälle Groq-tilille."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "Tällä Groq-tilillä ei ole palvelun kanssa yhteensopivia aktiivisia malleja. Tarkista mallien käyttöoikeudet Groq-konsolista ja yritä uudelleen.",
                 "model_unavailable": "Valittu malli ei ole enää käytettävissä tässä palvelussa. Aloita määritys uudelleen ja valitse käytettävissä oleva malli."
             },
+            "error": {
+                "invalid_response_format": "Virheellinen vastausmuoto.",
+                "unsupported_reasoning_model": "Valittu malli ei tue päättelyvaihtoehtoja.",
+                "unsupported_prompt_caching_model": "Valittu malli ei tue paikallista vastausten välimuistia.",
+                "unsupported_structured_outputs_model": "Valittu malli ei tue strukturoituja lähtöjä.",
+                "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "Pyynnön lisäasetukset eivät voi ohittaa mallia, viestejä tai streamia. Käytä sen sijaan erityisiä kenttiä.",
+                "max_completion_tokens_exceeded": "Valittu malli ei tue niin montaa enimmäissuoritustunnusta.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "Verkkohaku edellyttää tuettua GPT-OSS-mallia.",
+                "browser_search_structured_output": "Verkkohakua ei voi yhdistää rakenteiseen vastaukseen.",
+                "invalid_reasoning_effort": "Valitse mallin tukema päättelytaso tai poista reasoning_effort pyynnön lisäasetuksista."
+            },
             "step": {
                 "text_generation": {
                     "title": "Tekstin luominen",
@@ -104,6 +109,7 @@
                         "model": "Malli",
                         "system_prompt": "Järjestelmäkehote",
                         "temperature": "Lämpötila",
+                        "reset_temperature": "Käytä oletuslämpötilaa",
                         "advanced_options": "Määritä pyynnön lisäasetukset",
                         "protect_free_tier": "Free-Tier Protection",
                         "llm_hass_api": "Home Assistant LLM API"
@@ -115,29 +121,29 @@
                         "temperature": "Ohjaa vasteen vaihtelua. Pienemmät arvot ovat paremmin ennustettavissa; korkeammat arvot ovat luovempia.",
                         "advanced_options": "Avaa lisäsäätimet vähemmän yleisille Groq-chat-pyyntövaihtoehdoille.",
                         "protect_free_tier": "Kun Groq ilmoittaa, että tämä palvelu on saavuttanut pyyntö- tai tunnusrajan, Home Assistant keskeyttää vain tämän palvelun Groq:n nollausaikaan asti ennen kuin lähettää lisää pyyntöjä.",
-                        "llm_hass_api": "Home Assistant LLM APIs that this Assist agent may use for tool calls. Leave empty to disable Home Assistant tool access."
+                        "llm_hass_api": "Käytä Device control -työkaluja jaetuissa Assist-puheputkissa. Käytä Home Assistant (admin only) -työkaluja erillisessä ylläpitäjien agentissa. Jos valitset molemmat työkalusarjat, vain ylläpitäjät voivat käyttää koko agenttia. Jätä kenttä tyhjäksi, jos haluat poistaa Home Assistantin työkalut käytöstä."
                     }
                 },
                 "text_generation_advanced": {
                     "title": "Tekstin luonnin lisäasetukset",
                     "data": {
-                        "max_tokens": "Enimmäissuoritusmerkit",
+                        "max_tokens": "Vastauksen tokenien enimmäismäärä",
                         "top_p": "Top P",
-                        "stop": "Pysäytä sarjat",
-                        "seed": "Siemen",
+                        "stop": "Pysäytyssekvenssit",
+                        "seed": "Seed",
                         "service_tier": "Palvelutaso",
                         "stream": "Suoratoista Assist-vastauksia",
                         "reasoning_effort": "Pohdintaa",
                         "reasoning_format": "Päättelymuoto",
                         "include_reasoning": "Sisällytä perustelut",
                         "prompt_caching": "Paikallinen vastausvälimuisti",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Käytä strukturoituja lähtöjä",
                         "schema_name": "Kaavion nimi",
                         "schema": "JSON schema",
                         "strict": "Tiukka kaavatila",
                         "request_body_options": "Pyynnön lisäasetukset",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Palauta seuraavien asetusten oletusarvot"
                     },
                     "data_description": {
                         "max_tokens": "Rajoittaa Groq:n vastauksessa generoimien merkkien määrää.",
@@ -150,12 +156,11 @@
                         "reasoning_format": "Kuinka tuetut päättelymallit paljastavat päättelyn sisällön.",
                         "include_reasoning": "Pyytää päättelysisältöä tuetuista malleista, kun päättelymuotoa ei ole asetettu.",
                         "prompt_caching": "Välimuistit, jotka vastaavat Home Assistant-palveluvastauksia paikallisesti tuetuille malleille.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "Pyytää JSON, joka noudattaa määritettyä skeemaa, kun tätä palvelua käytetään tietojen luomiseen.",
                         "schema_name": "Lyhyt tunniste, joka on lähetetty numeroon Groq skeeman kanssa.",
                         "schema": "JSON Schema-objekti lähetetään muodossa response_format.json_schema.schema.",
                         "strict": "Käyttää Groq-rajoitettua dekoodausta, kun valittu malli tukee tiukkoja strukturoituja lähtöjä.",
-                        "request_body_options": "JSON-objekti yhdistetty keskustelun viimeistelypyynnön runkoon. Käytä tätä kenttää jokaiseen Groq-keskustelujen luomisvaihtoehdolle, jota ei näytetä erillisenä kenttänä, mukaan lukien citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "JSON-objekti yhdistetty keskustelun viimeistelypyynnön runkoon. Käytä tätä kenttää jokaiseen Groq-keskustelujen luomisvaihtoehdolle, jota ei näytetä erillisenä kenttänä, mukaan lukien citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
@@ -183,7 +188,7 @@
                         "model": "Malli",
                         "language": "Kieli",
                         "prompt": "Sanasto ja konteksti",
-                        "protect_free_tier": "Free-Tier Protection"
+                        "protect_free_tier": "Ilmaistason suojaus"
                     },
                     "data_description": {
                         "name": "Ystävällinen nimi tälle puhetekstiksi -palvelun esiintymälle.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "Tällä Groq-tilillä ei ole palvelun kanssa yhteensopivia aktiivisia malleja. Tarkista mallien käyttöoikeudet Groq-konsolista ja yritä uudelleen.",
                 "model_unavailable": "Valittu malli ei ole enää käytettävissä tässä palvelussa. Aloita määritys uudelleen ja valitse käytettävissä oleva malli."
             },
+            "error": {
+                "invalid_response_format": "Virheellinen vastausmuoto.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "OGG-muodon tuetut näytteenottotaajuudet (Hz) — 8000, 16000, 24000, 48000. Voit poistaa perityn näytteenottotaajuuden valitsemalla ”Käytä oletusnäytteenottotaajuutta”.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "Valittu ääni ei ole käytettävissä valitulle mallille.",
+                "select_voice_for_model": "Valitse ääni valitulle mallille.",
+                "ffmpeg_required": "Asenna ffmpeg ottaaksesi tämän asetuksen käyttöön."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Tekstistä puheeksi",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Free-Tier Protection",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Käytä oletusnäytteenottotaajuutta",
+                        "reset_speed": "Käytä oletusnopeutta"
                     },
                     "data_description": {
                         "name": "Ystävällinen nimi tälle tekstistä puheeksi -palvelun esiintymälle.",
@@ -254,13 +271,15 @@
                         "name": "Nimi",
                         "model": "Malli",
                         "system_prompt": "Järjestelmäkehote",
-                        "protect_free_tier": "Free-Tier Protection"
+                        "protect_free_tier": "Free-Tier Protection",
+                        "prompt_caching": "Paikallinen vastausvälimuisti"
                     },
                     "data_description": {
                         "name": "Ystävällinen nimi tälle Image Recognition -palvelun ilmentymälle.",
                         "model": "Groq-näkömalli, jota käytetään kuvien tarkastamiseen.",
                         "system_prompt": "Valinnaiset ohjeet, jotka ohjaavat kuvakysymyksiin vastaamiseen.",
-                        "protect_free_tier": "Kun Groq ilmoittaa, että tämä palvelu on saavuttanut pyyntö- tai tunnusrajan, Home Assistant keskeyttää vain tämän palvelun Groq:n nollausaikaan asti ennen kuin lähettää lisää pyyntöjä."
+                        "protect_free_tier": "Kun Groq ilmoittaa, että tämä palvelu on saavuttanut pyyntö- tai tunnusrajan, Home Assistant keskeyttää vain tämän palvelun Groq:n nollausaikaan asti ennen kuin lähettää lisää pyyntöjä.",
+                        "prompt_caching": "Käytä paikallisesti tallennettuja vastauksia uudelleen, kun kuva ja kehote ovat samat."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "Groq-palvelumallin määritys on virheellinen",
             "description": "Groq-palvelu {service_name} on määritetty käyttämään mallia {model}, mutta tämän mallin ei tiedetä tukevan {feature}:tä. Valitse malli, joka tukee tätä palvelutyyppiä."
+        },
+        "model_terms": {
+            "title": "Tarkista Groq-mallin käyttöehdot",
+            "description": "Lue mallin {model} käyttöehdot Groq-konsolissa. Hyväksy ne, jos suostut ehtoihin, tai valitse palvelulle toinen malli."
+        },
+        "model_permissions": {
+            "title": "Groq-mallin käyttöä on rajoitettu",
+            "description": "Tarkista, sallivatko sekä organisaatiosi että projektisi Groqissa mallin {model} käytön, tai valitse palvelulle toinen malli."
+        },
+        "model_retired": {
+            "title": "Valitse korvaava Groq-malli",
+            "description": "Groq ei enää tarjoa mallia {model} tälle tilille. Määritä kyseinen palvelu uudelleen. Kokeile kuville mallia Qwen 3.8 tai tekstille mallia GPT-OSS. Jos käytit Compoundia, tarkista verkkohaun asetukset erikseen."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Valitse äänitiedosto tai paikallinen äänipolku"
         },
         "audio_too_large": {
-            "message": "Valittu ääni on liian suuri; enimmäiskoko on {limit_mb} MB"
+            "message": "Valittu ääni on liian suuri; enimmäiskoko on {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "Groq palautti virheellisen vastauksen"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "Verkkohaku edellyttää tuettua GPT-OSS-mallia."
+        },
+        "browser_search_structured_output": {
+            "message": "Verkkohakua ei voi yhdistää rakenteiseen vastaukseen."
+        },
+        "invalid_sampling_option": {
+            "message": "Korjaa tai nollaa tallennettu Groq-asetus {option}."
+        },
+        "invalid_chat_response_format": {
+            "message": "Aseta parametrin response_format arvoksi merkkijono tai objekti, jonka type-kenttä ei ole tyhjä."
+        },
+        "registry_conflict": {
+            "message": "Groqin entiteetin tai laitteen tunnus kuuluu jo toiselle palvelulle. Ratkaise rekisterin ristiriita ennen tämän tilin lataamista uudelleen."
+        },
+        "structured_incompatible": {
+            "message": "JSON-skeeman mukaista vastausta ei voi yhdistää suoratoistoon tai työkaluihin."
+        },
+        "strict_unsupported": {
+            "message": "Poista tiukka tila käytöstä tai valitse yhteensopiva malli."
+        },
+        "strict_schema_invalid": {
+            "message": "Aseta jokaisen objektin additionalProperties-kentän arvoksi false ja lisää kaikki ominaisuudet required-luetteloon."
+        },
+        "image_request_too_large": {
+            "message": "Kuvia sisältävän pyynnön koko saa olla enintään 20 Mt mukaan lukien base64-tiedot, ohjeet ja historia. Käytä pienempiä kuvia."
+        },
+        "long_recording_format": {
+            "message": "Pitkät tallenteet edellyttävät JSON-muotoa ilman aikaleimoja."
+        },
+        "audio_busy": {
+            "message": "Äänenkäsittely on varattu. Yritä uudelleen toisen työn valmistuttua."
+        },
+        "schema_required": {
+            "message": "Anna skeema tai poista strict ja schema_name."
+        },
+        "long_recording_duration": {
+            "message": "Pitkät tallenteet saavat kestää enintään 30 minuuttia."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Valitse mallin tukema päättelytaso tai poista reasoning_effort pyynnön lisäasetuksista."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "JSON-skeema",
+                    "description": "Valinnainen JSON-skeema yhteensopivien mallien rakenteisia vastauksia varten."
+                },
+                "schema_name": {
+                    "name": "Skeeman nimi",
+                    "description": "Groqille skeeman mukana lähetettävä nimi. Käytä kirjaimia, numeroita, alaviivoja tai yhdysmerkkejä."
+                },
+                "strict": {
+                    "name": "Tiukka tila",
+                    "description": "Edellytä skeeman tarkkaa noudattamista, jos malli tukee tiukkaa tilaa."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Litteroi ääni",
+            "description": "Litteroi äänitiedosto määritetyllä Groqin puheentunnistuspalvelulla.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Groq-tili",
+                    "description": "Valitse käytettävä Groq-tili. Jätä kenttä tyhjäksi, jos vain yksi tili on määritetty."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Groq-palvelu",
+                    "description": "Valitse määritetty puheentunnistuspalvelu. Kun integraatio on käynnissä, Home Assistant näyttää ladatut Groq-palvelut avattavassa luettelossa."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Äänitiedosto",
+                    "description": "Valitse äänitiedosto Home Assistantin mediakirjastosta. Jätä kenttä tyhjäksi, jos käytät paikallista tiedostopolkua."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "Paikallisen äänitiedoston polku",
+                    "description": "Valinnainen polku on sallittava Home Assistantin asetuksessa allowlist_external_dirs. Jätä kenttä tyhjäksi, jos valitset tiedoston mediakirjastosta."
                 },
                 "model": {
-                    "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "name": "Malli",
+                    "description": "Voit valita toisen Groqin puheentunnistusmallin. Käytä valitun palvelun mallia jättämällä kenttä pois."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Kieli",
+                    "description": "Voit ilmoittaa tallenteen kielen. Käytä valitun palvelun kieltä jättämällä kenttä pois."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Sanasto ja konteksti",
+                    "description": "Voit antaa lisätietoja asiayhteydestä tai sanojen kirjoitusasusta. Jätä kenttä pois, jos haluat käyttää valitun palvelun sanastoa ja kontekstia."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Vastauksen muoto",
+                    "description": "JSON palauttaa tekstin. Yksityiskohtainen JSON sisältää myös tiedot ajoituksesta ja puheen laadusta."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Aikaleimat",
+                    "description": "Valitse sanojen, jaksojen tai molempien aikaleimat. Edellyttää yksityiskohtaista JSON-muotoa."
+                },
+                "long_recording": {
+                    "name": "Pitkä tallenne",
+                    "description": "Käytä paikallista ffmpeg-ohjelmaa enintään 64 MiB:n kokoisille ja 30 minuutin pituisille tallenteille. Päällekkäisten osien lähettäminen voi lisätä Groqin käyttöä. Edellyttää JSON-muotoa ilman aikaleimoja."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "Yksityiskohtainen JSON"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Sana",
+                "segment": "Osio"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Vastauksen tokenien enimmäismäärä",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Pysäytyssekvenssit"
             }
         }
     }

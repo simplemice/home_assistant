@@ -19,6 +19,8 @@ from .errors import GroqApiError, translated_error
 
 _LOGGER = logging.getLogger(__name__)
 
+MAX_FFMPEG_PROCESSES = 2
+MAX_FFMPEG_QUEUED = 32
 MAX_FFMPEG_OUTPUT_BYTES = 64 * 1024 * 1024
 MAX_FFMPEG_STDERR_BYTES = 64 * 1024
 FFMPEG_PIPE_CLEANUP_TIMEOUT_SECONDS = 0.5
@@ -26,22 +28,61 @@ MAX_AUDIO_SPOOL_BYTES = 250 * 1024 * 1024
 
 
 @dataclass(slots=True)
-class AudioSpoolBudget:
-    """Bound concurrent long-announcement disk usage for one config entry."""
+class _AudioSlots:
+    """Bound active and queued jobs, releasing admission on cancellation."""
+
+    capacity: int
+    label: str
+    _slots: asyncio.BoundedSemaphore = field(init=False)
+    _jobs: int = 0
+
+    def __post_init__(self) -> None:
+        self._slots = asyncio.BoundedSemaphore(self.capacity)
+
+    @asynccontextmanager
+    async def __call__(self) -> AsyncIterator[None]:
+        if self._jobs >= self.capacity + MAX_FFMPEG_QUEUED:
+            raise GroqApiError(
+                f"Groq {self.label} queue is full", translation_key="audio_busy"
+            )
+        self._jobs += 1
+        try:
+            async with self._slots:
+                yield
+        finally:
+            self._jobs -= 1
+
+
+@dataclass(slots=True)
+class AudioResourceBudget:
+    """Share FFmpeg capacity and temporary storage across one account."""
 
     used: int = 0
     failed_removals: dict[str, int] = field(default_factory=dict)
+    ffmpeg_slot: _AudioSlots = field(
+        default_factory=lambda: _AudioSlots(MAX_FFMPEG_PROCESSES, "audio processing")
+    )
+    recording_slot: _AudioSlots = field(
+        default_factory=lambda: _AudioSlots(1, "recording")
+    )
 
     def reserve(self, size: int) -> None:
         if self.used + size > MAX_AUDIO_SPOOL_BYTES:
-            raise GroqApiError("Groq temporary audio storage limit reached")
+            raise GroqApiError(
+                "Groq temporary audio storage limit reached",
+                translation_key="audio_busy",
+            )
         self.used += size
+
+    def release(self, size: int) -> None:
+        """Return temporary storage after its owner has finished cleanup."""
+        self.used -= size
 
 
 async def _async_remove_audio_directory(
     hass: HomeAssistant,
     directory: str,
-    budget: AudioSpoolBudget | None,
+    budget: AudioResourceBudget | None,
     reserved: int,
 ) -> None:
     """Release charged bytes after the directory has been removed."""
@@ -55,7 +96,7 @@ async def _async_remove_audio_directory(
             budget.failed_removals[directory] = reserved
         return
     if budget is not None:
-        budget.used -= reserved
+        budget.release(reserved)
 
 
 async def _read_output(
@@ -160,7 +201,7 @@ async def _drain_audio_process(
 async def async_audio_chunk_paths(
     hass: HomeAssistant,
     chunks: AsyncGenerator[bytes],
-    budget: AudioSpoolBudget | None = None,
+    budget: AudioResourceBudget | None = None,
 ) -> AsyncIterator[list[str]]:
     """Spool chunks in order and own every write until the directory is removed."""
     if budget is not None and budget.failed_removals:

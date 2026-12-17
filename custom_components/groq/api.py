@@ -7,6 +7,7 @@ import hmac
 import io
 import json
 import logging
+import math
 import random
 import time
 from asyncio import CancelledError
@@ -14,7 +15,8 @@ from collections import OrderedDict, deque
 from collections.abc import AsyncGenerator, Callable, Mapping
 from contextlib import aclosing, suppress
 from contextvars import copy_context
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from hashlib import sha256
 from secrets import token_bytes
 from typing import Any, cast
@@ -25,20 +27,42 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .async_utils import RequestFlight, async_await_owned
-from .audio_files import AudioSpoolBudget
+from .attachments import MAX_IMAGE_REQUEST_BYTES, image_count
+from .audio_files import AudioResourceBudget
 from .citations import extract_citations
 from .compound_tools import (
     compound_builtin_tools_payload_value,
     compound_builtin_tools_require_latest,
 )
-from .const import GROQ_FREE_TIER_LIMITS
-from .errors import GroqApiError, GroqResponseError, safe_error_payload
-from .json_utils import JSON_EXECUTOR_THRESHOLD, estimated_json_size_exceeds
-from .model_registry import GroqModel, model_from_api
+from .const import (
+    GROQ_FREE_TIER_LIMITS,
+    MAX_TOOL_ARGUMENT_CHARS,
+    MAX_TOOL_CALLS_PER_ROUND,
+    stt_language_hint,
+)
+from .errors import (
+    GroqApiError,
+    GroqResponseError,
+    safe_error_payload,
+    translated_error,
+    translated_service_error,
+)
+from .json_utils import (
+    JSON_EXECUTOR_THRESHOLD,
+    estimated_json_size_exceeds,
+    minimum_json_size_exceeds,
+)
+from .model_registry import GroqModel, model_from_api, supports_reasoning_effort
 from .rate_limit import GroqRateLimiter
 from .repairs import async_create_model_access_issue, async_delete_model_access_issue
 from .streaming import ChatStream
-from .structured import validate_json_schema_data
+from .structured import (
+    requests_structured_output,
+    invalid_response_format,
+    validate_json_schema_data,
+    validate_structured_options,
+)
+from .tool_admission import ToolCallSlots
 from .usage import GroqUsage
 
 _LOGGER = logging.getLogger(__name__)
@@ -68,9 +92,7 @@ GROQ_MODEL_VERSION_HEADER = "Groq-Model-Version"
 GROQ_LATEST_MODEL_VERSION = "latest"
 RATE_LIMIT_WINDOW_SECONDS = 60
 RATE_LIMIT_DAY_SECONDS = 24 * 60 * 60
-BROWSER_SEARCH_MODELS = frozenset(
-    {"openai/gpt-oss-20b", "openai/gpt-oss-120b", "openai/gpt-oss-safeguard-20b"}
-)
+BROWSER_SEARCH_MODELS = frozenset({"openai/gpt-oss-20b", "openai/gpt-oss-120b"})
 RESERVED_CHAT_BODY_OPTIONS = frozenset(
     {"messages", "model", "stream", "tool_choice", "tools"}
 )
@@ -129,6 +151,7 @@ class TextGenerationRequest:
     api_key: str | None = None
     service_id: str | None = None
     protect_free_tier: bool = True
+    config_subentry_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +161,13 @@ class StructuredGenerationRequest(TextGenerationRequest):
     schema: dict[str, Any] | None = None
     schema_name: str = "response"
     strict: bool = False
+
+    def __post_init__(self) -> None:
+        """Native structured output owns the format before validation and caching."""
+        if self.extra_body and "response_format" in self.extra_body:
+            body = self.extra_body.copy()
+            del body["response_format"]
+            object.__setattr__(self, "extra_body", body or None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +191,7 @@ class SpeechRequest:
     service_id: str | None = None
     protect_free_tier: bool = True
     cache_max: int = 256
+    config_subentry_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -244,6 +275,19 @@ async def _read_limited_response(
         return buffer.getvalue()
 
 
+def _finite_number(token: str) -> float:
+    """Check each number before duplicate JSON keys can hide invalid values."""
+    number = float(token)
+    if not math.isfinite(number):
+        raise ValueError("Groq returned a non-finite number")
+    return number
+
+
+def decode_finite_json(value: bytes | str) -> Any:
+    """Require finite numbers in provider responses and nested tool arguments."""
+    return json.loads(value, parse_float=_finite_number, parse_constant=_finite_number)
+
+
 async def async_decode_json_body[BodyT: bytes | str, T](
     hass: HomeAssistant,
     decode: Callable[[BodyT], T],
@@ -294,6 +338,42 @@ async def _iter_limited_response_lines(
         yield bytes(pending)
 
 
+def browser_search_error(
+    model: str, *, structured: bool, response_format: object
+) -> tuple[str, str] | None:
+    """Return a translation key and fallback for incompatible search options."""
+    if model not in BROWSER_SEARCH_MODELS:
+        return (
+            "unsupported_browser_search_model",
+            "Browser search requires a supported GPT-OSS model.",
+        )
+    if structured or requests_structured_output(response_format):
+        return (
+            "browser_search_structured_output",
+            "Browser search cannot be combined with structured output.",
+        )
+    return None
+
+
+def validate_chat_format(request: TextGenerationRequest) -> None:
+    """Validate the effective chat format before dispatch or cache lookup."""
+    response_format = (request.extra_body or {}).get("response_format")
+    if invalid_response_format(response_format):
+        raise translated_service_error(
+            "Set response_format to a string or an object with a non-empty type field.",
+            "invalid_chat_response_format",
+        )
+    if request.browser_search and (
+        error := browser_search_error(
+            request.model,
+            structured=isinstance(request, StructuredGenerationRequest),
+            response_format=response_format,
+        )
+    ):
+        key, message = error
+        raise translated_service_error(message, key)
+
+
 def build_text_generation_payload(request: TextGenerationRequest) -> dict[str, Any]:
     """Build an OpenAI-compatible chat completion payload."""
     messages: list[dict[str, Any]] = (
@@ -340,6 +420,15 @@ def build_text_generation_payload(request: TextGenerationRequest) -> dict[str, A
                 if value is not None and key not in RESERVED_CHAT_BODY_OPTIONS
             }
         )
+    # Validate the effective effort after inherited settings and body overrides.
+    if not supports_reasoning_effort(request.model, payload.get("reasoning_effort")):
+        raise translated_service_error(
+            "Choose a reasoning effort supported by the selected model or remove "
+            "reasoning_effort from advanced request options.",
+            "invalid_reasoning_effort",
+        )
+    if payload.get("reasoning_effort") == "":
+        del payload["reasoning_effort"]
     if request.compound_builtin_tools is not None:
         compound_custom = payload.get("compound_custom")
         if isinstance(compound_custom, dict):
@@ -360,17 +449,8 @@ def build_text_generation_payload(request: TextGenerationRequest) -> dict[str, A
         payload["tools"] = request.tools
     if request.tool_choice is not None:
         payload["tool_choice"] = request.tool_choice
+    validate_chat_format(request)
     if request.browser_search:
-        if request.model not in BROWSER_SEARCH_MODELS:
-            raise GroqResponseError("Browser search requires a supported GPT-OSS model")
-        response_format = payload.get("response_format")
-        if isinstance(request, StructuredGenerationRequest) or (
-            isinstance(response_format, dict)
-            and response_format.get("type") in {"json_schema", "json_object"}
-        ):
-            raise GroqResponseError(
-                "Browser search cannot be combined with structured output"
-            )
         payload["tools"] = [*(request.tools or []), {"type": "browser_search"}]
     return payload
 
@@ -394,10 +474,9 @@ def build_structured_generation_payload(
     return payload
 
 
-def build_vision_payload(request: VisionRequest) -> dict[str, Any]:
-    """Build an OpenAI-compatible multimodal chat completion payload."""
-    payload = build_text_generation_payload(request)
-    payload["messages"] = [
+def vision_messages(request: VisionRequest) -> list[dict[str, Any]]:
+    """Share image and prompt content across text and structured vision requests."""
+    return [
         {
             "role": "user",
             "content": [
@@ -406,6 +485,12 @@ def build_vision_payload(request: VisionRequest) -> dict[str, Any]:
             ],
         }
     ]
+
+
+def build_vision_payload(request: VisionRequest) -> dict[str, Any]:
+    """Build an OpenAI-compatible multimodal chat completion payload."""
+    payload = build_text_generation_payload(request)
+    payload["messages"] = vision_messages(request)
     if request.system_prompt:
         payload["messages"].insert(
             0,
@@ -454,7 +539,8 @@ def extract_chat_text(payload: dict[str, Any]) -> str:
                 parts.append(part["text"])
         if parts:
             return "\n".join(parts)
-    if extract_tool_calls(payload):
+    calls = message.get("tool_calls")
+    if isinstance(calls, list) and any(isinstance(call, dict) for call in calls):
         return ""
     raise GroqResponseError("Groq response did not include text content")
 
@@ -478,13 +564,26 @@ def extract_tool_calls(
     if message is None:
         return None
     tool_calls = message.get("tool_calls")
-    if not isinstance(tool_calls, list):
+    if tool_calls is None:
         return None
+    if not isinstance(tool_calls, list):
+        raise GroqResponseError("Groq returned an invalid tool call list")
+    # Some compatible providers omit the finish reason. An explicit reason
+    # must confirm completion of the entire batch before any local tools run.
+    if (
+        tool_calls
+        and payload["choices"][0].get("finish_reason", "tool_calls") != "tool_calls"
+    ):
+        raise GroqResponseError("Groq did not finish the tool calls")
+    if len(tool_calls) > MAX_TOOL_CALLS_PER_ROUND:
+        raise GroqResponseError("Groq returned too many tool calls in one round")
+    if parsed_arguments is None and _tool_arguments_exceed_limit(tool_calls):
+        raise GroqResponseError("Groq tool arguments exceeded the size limit")
 
     parsed_calls: list[dict[str, Any]] = []
     for tool_call in tool_calls:
         if not isinstance(tool_call, dict):
-            continue
+            raise GroqResponseError("Groq returned an invalid tool call")
         parsed_call = dict(tool_call)
         function = parsed_call.get("function")
         if isinstance(function, dict):
@@ -494,11 +593,62 @@ def extract_tool_calls(
             if parsed_arguments is not None:
                 parsed_function["parsed_arguments"] = parsed_arguments[tool_call["id"]]
             elif isinstance(arguments, str):
-                with suppress(json.JSONDecodeError):
-                    parsed_function["parsed_arguments"] = json.loads(arguments)
+                with suppress(ValueError, RecursionError):
+                    parsed_function["parsed_arguments"] = decode_finite_json(arguments)
             parsed_call["function"] = parsed_function
         parsed_calls.append(parsed_call)
     return parsed_calls or None
+
+
+def _tool_argument_sizes(tool_calls: list[Any]) -> tuple[int, list[dict[str, Any]]]:
+    string_chars = 0
+    object_arguments: list[dict[str, Any]] = []
+    for call in tool_calls:
+        function = call.get("function") if isinstance(call, dict) else None
+        if isinstance(function, dict):
+            value = function.get("arguments")
+            if isinstance(value, str):
+                string_chars += len(value)
+            elif isinstance(value, dict):
+                object_arguments.append(value)
+    return string_chars, object_arguments
+
+
+def _tool_arguments_exceed_limit(tool_calls: list[Any]) -> bool:
+    string_chars, object_arguments = _tool_argument_sizes(tool_calls)
+    remaining = MAX_TOOL_ARGUMENT_CHARS - string_chars
+    if remaining < 0:
+        return True
+    if not object_arguments or not estimated_json_size_exceeds(
+        {"arguments": object_arguments}, remaining + 1, use_encoded_upper_bound=True
+    ):
+        return False
+    # Object arguments have no wire string. Measure compact JSON only when the
+    # upper bound cannot establish admission.
+    for argument in object_arguments:
+        if minimum_json_size_exceeds(argument, remaining):
+            return True
+        remaining -= len(
+            json.dumps(argument, separators=(",", ":"), ensure_ascii=False)
+        )
+        if remaining < 0:
+            return True
+    return False
+
+
+def large_tool_arguments(tool_calls: Any) -> bool:
+    """Estimate whether a round's arguments require executor preparation."""
+    if not isinstance(tool_calls, list) or len(tool_calls) > MAX_TOOL_CALLS_PER_ROUND:
+        return False
+    string_chars, object_arguments = _tool_argument_sizes(tool_calls)
+    return string_chars >= JSON_EXECUTOR_THRESHOLD or (
+        bool(object_arguments)
+        and estimated_json_size_exceeds(
+            {"arguments": object_arguments},
+            JSON_EXECUTOR_THRESHOLD - string_chars,
+            use_encoded_upper_bound=True,
+        )
+    )
 
 
 def extract_executed_tools(payload: dict[str, Any]) -> list[dict[str, Any]] | None:
@@ -538,11 +688,14 @@ class GroqApiClient:
         stream_timeout: aiohttp.ClientTimeout | None = None,
         auth_failure_callback: Callable[[], None] | None = None,
         entry_id: str | None = None,
-        audio_spool_budget: AudioSpoolBudget | None = None,
+        audio_resource_budget: AudioResourceBudget | None = None,
+        tool_slots: ToolCallSlots | None = None,
+        repair_context_is_current: Callable[[], bool] | None = None,
     ) -> None:
         self._hass = hass
         self.usage = GroqUsage()
-        self.audio_spool_budget = audio_spool_budget or AudioSpoolBudget()
+        self.tool_slots = tool_slots or ToolCallSlots()
+        self.audio_resource_budget = audio_resource_budget or AudioResourceBudget()
         self._entry_id = entry_id
         self._closed = False
         self._api_key = api_key
@@ -552,6 +705,7 @@ class GroqApiClient:
         self._request_timeout = request_timeout or JSON_REQUEST_TIMEOUT
         self._stream_timeout = stream_timeout or STREAM_REQUEST_TIMEOUT
         self._auth_failure_callback = auth_failure_callback
+        self._repair_context_is_current = repair_context_is_current
         self._available = True
         self._unavailable_reason: str | None = None
         self._speech_caches: dict[
@@ -575,6 +729,7 @@ class GroqApiClient:
     async def async_shutdown(self) -> None:
         """Cancel owned requests and release caches when the entry unloads."""
         self._closed = True
+        self.usage.close()
         tasks: list[asyncio.Task[Any]] = []
         for request, flight in self._speech_inflight.items():
             tasks.append(flight.task)
@@ -594,7 +749,6 @@ class GroqApiClient:
             self._speech_cache_order.clear()
             self._speech_cache_bytes = 0
             self._tts_usage.clear()
-            self.usage.clear()
 
     def _speech_finished(
         self, request: SpeechRequest, task: asyncio.Task[bytes]
@@ -606,9 +760,14 @@ class GroqApiClient:
 
     def _authentication_failed(self) -> ConfigEntryAuthFailed:
         """Notify the config entry and return an authentication failure."""
-        if self._auth_failure_callback is not None:
+        if self._auth_failure_callback is not None and self.can_update_repairs:
             self._auth_failure_callback()
         return ConfigEntryAuthFailed("Authentication failed for Groq API")
+
+    def ensure_open(self) -> None:
+        """Reject new work after the entry has unloaded."""
+        if self._closed:
+            raise GroqApiError("Groq config entry has been unloaded")
 
     @property
     def base_url(self) -> str:
@@ -619,6 +778,13 @@ class GroqApiClient:
     def available(self) -> bool:
         """Return whether the last Groq API interaction succeeded."""
         return self._available
+
+    @property
+    def can_update_repairs(self) -> bool:
+        """Allow repair updates only for the client's current configuration."""
+        return not self._closed and (
+            self._repair_context_is_current is None or self._repair_context_is_current()
+        )
 
     async def async_list_models(self, *, hydrate: bool = True) -> list[GroqModel]:
         """Return available models, sharing overlapping detail refreshes."""
@@ -637,9 +803,11 @@ class GroqApiClient:
                 break
             if not flight.task.cancelling():
                 break
-            await asyncio.shield(asyncio.gather(flight.task, return_exceptions=True))
+            await flight.async_wait_for_cleanup()
         try:
-            return list(await flight.async_wait())
+            models = await flight.async_wait()
+            self.ensure_open()
+            return list(models)
         except CancelledError:
             caller = asyncio.current_task()
             if (
@@ -670,64 +838,88 @@ class GroqApiClient:
             return models
         return await self._async_hydrate_models(models, model_items)
 
-    async def async_retrieve_model(self, model_id: str) -> GroqModel:
+    async def async_retrieve_model(
+        self,
+        model_id: str,
+        *,
+        on_auth_failure: Callable[[], None] | None = None,
+        catalogue_row: dict[str, Any] | None = None,
+    ) -> GroqModel:
         """Return detailed metadata for one Groq model."""
         payload = await self._request_json(
             "GET",
             f"{MODELS_PATH}/{quote(model_id, safe='')}",
+            on_auth_failure=on_auth_failure,
         )
-        return model_from_api(payload)
-
-    async def _async_hydrate_model(
-        self,
-        model: GroqModel,
-        raw_model: dict[str, Any] | None = None,
-    ) -> GroqModel:
-        """Fetch model detail when the list response lacks token limits."""
-        force_detail = raw_model is not None and (
-            "context_window" not in raw_model
-            or "max_completion_tokens" not in raw_model
-        )
-        if not force_detail and (
-            model.context_window is not None and model.max_completion_tokens is not None
-        ):
-            return model
-        try:
-            detail = await self.async_retrieve_model(model.model_id)
-            return detail if detail.model_id == model.model_id else model
-        except (GroqApiError, ConfigEntryAuthFailed) as err:
-            _LOGGER.debug(
-                "Could not fetch Groq model detail for %s: %s", model.model_id, err
-            )
-            return model
+        return model_from_api(payload, catalogue_row=catalogue_row)
 
     async def _async_hydrate_models(
         self,
         models: list[GroqModel],
         raw_models: list[dict[str, Any]] | None = None,
     ) -> list[GroqModel]:
-        """Fetch model details with bounded concurrency."""
-        if not models:
-            return []
-        semaphore = asyncio.Semaphore(MODEL_DETAIL_CONCURRENCY)
-        if raw_models is None:
-            raw_model_items: list[dict[str, Any] | None] = [None for _model in models]
-        else:
-            raw_model_items = list(raw_models)
+        """Fetch missing limits in list order with a bounded worker pool."""
+        pending = deque(
+            index
+            for index, model in enumerate(models)
+            # A sparse detail response defaults to active. Never let it undo
+            # an explicit account-level exclusion from the catalogue.
+            if model.active
+            and (
+                model.context_window is None
+                or model.max_completion_tokens is None
+                or (
+                    raw_models is not None
+                    and (
+                        "context_window" not in raw_models[index]
+                        or "max_completion_tokens" not in raw_models[index]
+                    )
+                )
+            )
+        )
+        if not pending:
+            return models
+        hydrated = models.copy()
 
-        async def hydrate(
-            model: GroqModel,
-            raw_model: dict[str, Any] | None,
-        ) -> GroqModel:
-            async with semaphore:
-                return await self._async_hydrate_model(model, raw_model)
+        async def hydrate() -> None:
+            while pending:
+                index = pending.popleft()
+                model_id = models[index].model_id
+                raw = raw_models[index] if raw_models is not None else {}
+                try:
+                    detail = await self.async_retrieve_model(
+                        model_id, on_auth_failure=pending.clear, catalogue_row=raw
+                    )
+                except ConfigEntryAuthFailed:
+                    # Keep list metadata for this row and any skipped rows.
+                    return
+                except GroqApiError as err:
+                    _LOGGER.debug(
+                        "Could not fetch Groq model detail for %s: %s", model_id, err
+                    )
+                    continue
+                if detail.model_id == model_id:
+                    listed = models[index]
+                    # A detail response can contain just the missing limits.
+                    # Preserve account-specific evidence from the catalogue.
+                    hydrated[index] = replace(
+                        detail,
+                        owned_by=detail.owned_by or listed.owned_by,
+                        context_window=raw.get("context_window")
+                        or detail.context_window
+                        or listed.context_window,
+                        max_completion_tokens=raw.get("max_completion_tokens")
+                        or detail.max_completion_tokens
+                        or listed.max_completion_tokens,
+                    )
 
         tasks = [
-            asyncio.create_task(hydrate(model, raw_model))
-            for model, raw_model in zip(models, raw_model_items)
+            asyncio.create_task(hydrate())
+            for _ in range(min(MODEL_DETAIL_CONCURRENCY, len(pending)))
         ]
         try:
-            return await asyncio.gather(*tasks)
+            await asyncio.gather(*tasks)
+            return hydrated
         except BaseException:
             for task in tasks:
                 if not task.done() and not task.cancelling():
@@ -747,8 +939,9 @@ class GroqApiClient:
             api_key=request.api_key,
             guard_key=self._guard_key(request),
             repair_service_id=request.service_id,
+            repair_subentry_id=request.config_subentry_id,
         )
-        return self._chat_result(payload, request.service_id)
+        return await self._async_chat_result(payload, request.service_id)
 
     async def async_stream_text(
         self,
@@ -787,19 +980,26 @@ class GroqApiClient:
                 api_key=request.api_key,
                 guard_key=self._guard_key(request),
                 repair_service_id=request.service_id,
+                repair_subentry_id=request.config_subentry_id,
             )
         ) as events:
             async for event in events:
                 if content := stream.add(event):
                     yield content
+        parsed_arguments: dict[str, dict[str, Any]] | None = (
+            {} if collect_text else None
+        )
+        assemble = partial(stream.result, parsed_arguments=parsed_arguments)
+        result = (
+            await self._hass.async_add_executor_job(assemble)
+            if stream.tool_argument_chars >= JSON_EXECUTOR_THRESHOLD
+            else assemble()
+        )
         if collect_text:
-            parsed_arguments: dict[str, dict[str, Any]] = {}
-            result = stream.result(parsed_arguments=parsed_arguments)
-            yield self._chat_result(
+            yield await self._async_chat_result(
                 result, request.service_id, parsed_arguments=parsed_arguments
             )
         else:
-            stream.result()  # Validate tool completion even for text-only callers.
             self.usage.record(request.service_id, stream.usage)
 
     async def async_generate_structured(
@@ -814,8 +1014,9 @@ class GroqApiClient:
             api_key=request.api_key,
             guard_key=self._guard_key(request),
             repair_service_id=request.service_id,
+            repair_subentry_id=request.config_subentry_id,
         )
-        result = self._chat_result(payload, request.service_id)
+        result = await self._async_chat_result(payload, request.service_id)
         try:
             parsed = await async_decode_json_body(self._hass, json.loads, result.text)
         except json.JSONDecodeError as err:
@@ -846,8 +1047,9 @@ class GroqApiClient:
             api_key=request.api_key,
             guard_key=self._guard_key(request),
             repair_service_id=request.service_id,
+            repair_subentry_id=request.config_subentry_id,
         )
-        return self._chat_result(payload, request.service_id)
+        return await self._async_chat_result(payload, request.service_id)
 
     async def async_transcribe_audio(
         self,
@@ -859,6 +1061,7 @@ class GroqApiClient:
         prompt: str | None = None,
         api_key: str | None = None,
         service_id: str | None = None,
+        config_subentry_id: str | None = None,
         protect_free_tier: bool = True,
     ) -> str:
         """Transcribe audio with Groq's OpenAI-compatible audio endpoint."""
@@ -870,6 +1073,7 @@ class GroqApiClient:
             prompt=prompt,
             api_key=api_key,
             service_id=service_id,
+            config_subentry_id=config_subentry_id,
             protect_free_tier=protect_free_tier,
         )
         return str(result["text"])
@@ -884,6 +1088,7 @@ class GroqApiClient:
         prompt: str | None = None,
         api_key: str | None = None,
         service_id: str | None = None,
+        config_subentry_id: str | None = None,
         protect_free_tier: bool = True,
         response_format: str = "json",
         timestamp_granularities: list[str] | None = None,
@@ -914,7 +1119,7 @@ class GroqApiClient:
         form.add_field("file", audio, filename=filename)
         form.add_field("response_format", response_format)
         if language and not translate:
-            form.add_field("language", language.split("-")[0])
+            form.add_field("language", stt_language_hint(language))
         if prompt:
             form.add_field("prompt", prompt)
         for granularity in dict.fromkeys(timestamp_granularities or []):
@@ -927,6 +1132,7 @@ class GroqApiClient:
             content_type=None,
             guard_key=service_id if protect_free_tier else None,
             repair_service_id=service_id,
+            repair_subentry_id=config_subentry_id,
             repair_model=model,
         )
         if not isinstance(payload.get("text"), str):
@@ -950,9 +1156,7 @@ class GroqApiClient:
                 if flight.task.cancelling():
                     # A previous caller cancelled the last waiter. Keep owning
                     # its cleanup, but never attach a new caller to cancelled work.
-                    await asyncio.shield(
-                        asyncio.gather(flight.task, return_exceptions=True)
-                    )
+                    await flight.async_wait_for_cleanup()
                     continue
                 break
             if len(self._speech_inflight) >= MAX_SPEECH_INFLIGHT + MAX_SPEECH_QUEUED:
@@ -1006,6 +1210,7 @@ class GroqApiClient:
             api_key=request.api_key,
             guard_key=guard_key,
             repair_service_id=request.service_id,
+            repair_subentry_id=request.config_subentry_id,
             before_attempt=record_attempt,
         )
         api_duration = (time.monotonic() - api_start) * 1000
@@ -1075,10 +1280,29 @@ class GroqApiClient:
         while self._speech_cache_bytes > MAX_SPEECH_CACHE_BYTES:
             self._evict_speech(*next(iter(self._speech_cache_order)))
 
-    def _chat_result(
+    async def _async_chat_result(
         self,
         payload: dict[str, Any],
-        service_id: str | None = None,
+        service_id: str | None,
+        *,
+        parsed_arguments: Mapping[str, dict[str, Any]] | None = None,
+    ) -> ChatCompletionResult:
+        """Prepare large tool traces off-loop and publish usage on the loop."""
+        message = _extract_chat_message(payload)
+        if (
+            parsed_arguments is None
+            and message
+            and large_tool_arguments(message.get("tool_calls"))
+        ):
+            result = await self._hass.async_add_executor_job(self._chat_result, payload)
+        else:
+            result = self._chat_result(payload, parsed_arguments=parsed_arguments)
+        self.usage.record(service_id, result.usage)
+        return result
+
+    @staticmethod
+    def _chat_result(
+        payload: dict[str, Any],
         *,
         parsed_arguments: Mapping[str, dict[str, Any]] | None = None,
     ) -> ChatCompletionResult:
@@ -1096,16 +1320,15 @@ class GroqApiClient:
             if isinstance(message, dict)
             else []
         )
-        text = extract_chat_text(payload)
-        self.usage.record(service_id, usage)
+        tool_calls = extract_tool_calls(payload, parsed_arguments=parsed_arguments)
         return ChatCompletionResult(
-            text=text,
+            text=extract_chat_text(payload),
             model=payload.get("model"),
             usage=usage,
             raw=payload,
             reasoning=extract_chat_reasoning(payload),
             citations=citations,
-            tool_calls=extract_tool_calls(payload, parsed_arguments=parsed_arguments),
+            tool_calls=tool_calls,
             executed_tools=extract_executed_tools(payload),
             usage_breakdown=(
                 payload.get("usage_breakdown")
@@ -1125,9 +1348,12 @@ class GroqApiClient:
         content_type: str | None = "application/json",
         guard_key: str | None = None,
         repair_service_id: str | None = None,
+        repair_subentry_id: str | None = None,
         repair_model: str | None = None,
+        on_auth_failure: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Perform a JSON request and return a JSON object."""
+        self.ensure_open()
         session = self._session or async_get_clientsession(self._hass)
         headers = self._headers(
             api_key,
@@ -1156,19 +1382,27 @@ class GroqApiClient:
                 self._url(path),
                 **request_kwargs,
             ) as response:
-                self._rate_limiter.update_from_headers(guard_key, response.headers)
-                if response.status == 401:
-                    raise self._authentication_failed()
-                body = await _read_limited_response(
-                    response, MAX_JSON_RESPONSE_BYTES, "API"
-                )
-                await self._async_raise_http_error(
-                    response.status,
-                    response.headers,
-                    body,
-                    repair_payload,
-                    repair_service_id,
-                )
+                if not self._closed:
+                    self._rate_limiter.update_from_headers(guard_key, response.headers)
+                try:
+                    if response.status == 401:
+                        raise self._authentication_failed()
+                    body = await _read_limited_response(
+                        response, MAX_JSON_RESPONSE_BYTES, "API"
+                    )
+                    await self._async_raise_http_error(
+                        response.status,
+                        response.headers,
+                        body,
+                        repair_payload,
+                        repair_service_id,
+                        repair_subentry_id,
+                    )
+                except ConfigEntryAuthFailed:
+                    # Stop sibling workers before response cleanup can yield.
+                    if on_auth_failure is not None:
+                        on_auth_failure()
+                    raise
                 payload = await async_decode_json_body(
                     self._hass, self._decode_json, body
                 )
@@ -1176,7 +1410,9 @@ class GroqApiClient:
                     self._mark_unavailable("Groq API returned non-object JSON")
                     raise GroqResponseError("Groq API returned non-object JSON")
                 self._mark_available()
-                self._clear_model_access_issue(repair_payload, repair_service_id)
+                self._clear_model_access_issue(
+                    repair_payload, repair_service_id, repair_subentry_id
+                )
                 return payload
         except CancelledError:
             raise
@@ -1195,8 +1431,10 @@ class GroqApiClient:
         api_key: str | None = None,
         guard_key: str | None = None,
         repair_service_id: str | None = None,
+        repair_subentry_id: str | None = None,
     ) -> AsyncGenerator[dict[str, Any]]:
         """Perform an SSE request and yield decoded JSON events."""
+        self.ensure_open()
         session = self._session or async_get_clientsession(self._hass)
         self._rate_limiter.raise_if_blocked(guard_key)
         try:
@@ -1216,7 +1454,8 @@ class GroqApiClient:
                 allow_redirects=False,
                 **request_body,
             ) as response:
-                self._rate_limiter.update_from_headers(guard_key, response.headers)
+                if not self._closed:
+                    self._rate_limiter.update_from_headers(guard_key, response.headers)
                 if response.status == 401:
                     raise self._authentication_failed()
                 if response.status < 200 or response.status >= 300:
@@ -1229,6 +1468,7 @@ class GroqApiClient:
                         body,
                         json_payload,
                         repair_service_id,
+                        repair_subentry_id,
                     )
 
                 self._mark_available()
@@ -1286,7 +1526,9 @@ class GroqApiClient:
                             yield event
                 if not completed:
                     raise GroqResponseError("Groq stream ended before completion")
-                self._clear_model_access_issue(json_payload, repair_service_id)
+                self._clear_model_access_issue(
+                    json_payload, repair_service_id, repair_subentry_id
+                )
         except CancelledError:
             raise
         except (GroqApiError, ConfigEntryAuthFailed):
@@ -1304,12 +1546,14 @@ class GroqApiClient:
         api_key: str | None = None,
         guard_key: str | None = None,
         repair_service_id: str | None = None,
+        repair_subentry_id: str | None = None,
         before_attempt: Callable[[], None] | None = None,
     ) -> bytes:
         """Perform an audio request and return audio bytes."""
         session = self._session or async_get_clientsession(self._hass)
         attempt = 0
         while True:
+            self.ensure_open()
             response_started = False
             self._rate_limiter.raise_if_blocked(guard_key)
             if before_attempt is not None:
@@ -1337,6 +1581,7 @@ class GroqApiClient:
                         body,
                         json_payload,
                         repair_service_id,
+                        repair_subentry_id,
                     )
 
                     if content_type.startswith("application/json"):
@@ -1354,8 +1599,12 @@ class GroqApiClient:
                         raise GroqResponseError(
                             f"Unexpected content-type from Groq API: {content_type}"
                         )
+                    if not body:
+                        raise GroqResponseError("Groq API returned empty speech audio")
                     self._mark_available()
-                    self._clear_model_access_issue(json_payload, repair_service_id)
+                    self._clear_model_access_issue(
+                        json_payload, repair_service_id, repair_subentry_id
+                    )
                     return body
             except CancelledError:
                 raise
@@ -1385,9 +1634,10 @@ class GroqApiClient:
         guard_key: str | None,
     ) -> dict[str, Any]:
         """Serialize large request bodies off the loop using the session's encoder."""
-        if not isinstance(
-            session, aiohttp.ClientSession
-        ) or not estimated_json_size_exceeds(payload, JSON_EXECUTOR_THRESHOLD):
+        if not estimated_json_size_exceeds(payload, JSON_EXECUTOR_THRESHOLD) or (
+            not isinstance(session, aiohttp.ClientSession) and not image_count(payload)
+        ):
+            validate_structured_options(payload)
             return {"json": payload}
 
         # aiohttp gives the byte serializer precedence over the string serializer.
@@ -1396,12 +1646,20 @@ class GroqApiClient:
         )
 
         def encode() -> bytes:
+            validate_structured_options(payload)
             if encode_bytes is not None:
                 return encode_bytes(payload)
-            return session.json_serialize(payload).encode("utf-8")
+            serialize: Callable[[Any], str] = getattr(
+                session, "json_serialize", json.dumps
+            )
+            return serialize(payload).encode("utf-8")
 
         body = await self._hass.async_add_executor_job(copy_context().run, encode)
+        self.ensure_open()
         self._rate_limiter.raise_if_blocked(guard_key)
+        if len(body) > MAX_IMAGE_REQUEST_BYTES and image_count(payload):
+            message = "Groq image requests must fit in 20 MB including base64, prompts, and history. Use smaller images or start a new conversation."
+            raise translated_error(message, "image_request_too_large")
         return {"data": body}
 
     async def _async_raise_http_error(
@@ -1411,6 +1669,7 @@ class GroqApiClient:
         body: bytes,
         json_payload: dict[str, Any] | None,
         service_id: str | None,
+        subentry_id: str | None,
     ) -> None:
         """Classify bounded error responses consistently across transports."""
         if 200 <= status < 300:
@@ -1419,23 +1678,34 @@ class GroqApiClient:
             await async_decode_json_body(self._hass, self._try_decode_json, body) or {}
         )
         if status == 429:
+            if not self._closed:
+                self._rate_limiter.record_rejection(payload)
             GroqRateLimiter.raise_for_headers(
                 headers, payload if isinstance(payload, dict) else None
             )
         if status == 403 and not _payload_mentions_model_access(payload):
             raise self._authentication_failed()
         self._handle_http_unavailable(status, payload)
-        self._create_model_access_issue(status, payload, json_payload, service_id)
+        self._create_model_access_issue(
+            status, payload, json_payload, service_id, subentry_id
+        )
         raise self._api_error(status, payload)
 
     def _clear_model_access_issue(
-        self, json_payload: dict[str, Any] | None, service_id: str | None
+        self,
+        json_payload: dict[str, Any] | None,
+        service_id: str | None,
+        subentry_id: str | None,
     ) -> None:
         """Clear only the issue associated with a successful inference model."""
         model = json_payload.get("model") if json_payload else None
-        if isinstance(model, str):
+        if isinstance(model, str) and self.can_update_repairs:
             async_delete_model_access_issue(
-                self._hass, model, service_id, entry_id=self._entry_id
+                self._hass,
+                model,
+                service_id,
+                entry_id=self._entry_id,
+                subentry_id=subentry_id,
             )
 
     def _handle_http_unavailable(
@@ -1451,7 +1721,7 @@ class GroqApiClient:
 
     def _mark_unavailable(self, reason: str) -> None:
         """Log the transition to unavailable once per outage."""
-        if not self._available and self._unavailable_reason == reason:
+        if self._closed or (not self._available and self._unavailable_reason == reason):
             return
         self._available = False
         self._unavailable_reason = reason
@@ -1459,7 +1729,7 @@ class GroqApiClient:
 
     def _mark_available(self) -> None:
         """Log recovery once after an outage."""
-        if self._available:
+        if self._closed or self._available:
             return
         self._available = True
         self._unavailable_reason = None
@@ -1471,9 +1741,10 @@ class GroqApiClient:
         payload: dict[str, Any] | list[Any],
         json_payload: dict[str, Any] | None,
         service_id: str | None = None,
+        subentry_id: str | None = None,
     ) -> None:
         """Create a repair for model errors that require user action."""
-        if status not in (400, 403, 404):
+        if status not in (400, 403, 404) or not self.can_update_repairs:
             return
         model = json_payload.get("model") if isinstance(json_payload, dict) else None
         if not isinstance(model, str) or not _payload_mentions_model_access(payload):
@@ -1483,7 +1754,11 @@ class GroqApiClient:
             model,
             service_id,
             entry_id=self._entry_id,
-            reason="permissions" if status == 403 else None,
+            subentry_id=subentry_id,
+            reason=_MODEL_ERROR_REASONS.get(
+                safe_error_payload(payload).get("error", {}).get("code", ""),
+                "permissions" if status == 403 else None,
+            ),
         )
 
     def _headers(
@@ -1639,6 +1914,7 @@ class GroqApiClient:
         now: float | None = None,
     ) -> list[int]:
         """Raise before sending a TTS batch that exceeds known free-tier limits."""
+        self.ensure_open()
         token_estimates = [
             self._estimate_tts_token_usage(request.text) for request in requests
         ]
@@ -1750,8 +2026,8 @@ class GroqApiClient:
     def _decode_json(body: bytes) -> dict[str, Any] | list[Any]:
         """Decode a JSON response body."""
         try:
-            decoded = json.loads(body)
-        except (UnicodeDecodeError, json.JSONDecodeError) as err:
+            decoded = decode_finite_json(body)
+        except (ValueError, RecursionError) as err:
             raise GroqResponseError("Groq API returned invalid JSON") from err
         if not isinstance(decoded, (dict, list)):
             raise GroqResponseError("Groq API returned unexpected JSON data")
@@ -1779,16 +2055,22 @@ class GroqApiClient:
         )
 
 
+_MODEL_ERROR_REASONS: dict[str, str] = {
+    "model_permission_blocked_org": "permissions",
+    "model_permission_blocked_project": "permissions",
+    "model_terms_required": "terms",
+    "model_decommissioned": "retired",
+    "model_not_found": "missing",
+}
+
+
 def _payload_mentions_model_access(payload: dict[str, Any] | list[Any]) -> bool:
     """Return whether an API error looks like an unavailable model problem."""
     if not isinstance(payload, dict):
         return False
     error = payload.get("error")
     if isinstance(error, dict):
-        if error.get("code") in (
-            "model_permission_blocked_org",
-            "model_permission_blocked_project",
-        ):
+        if isinstance(code := error.get("code"), str) and code in _MODEL_ERROR_REASONS:
             return True
         message = str(error.get("message", ""))
         error_type = str(error.get("type", ""))

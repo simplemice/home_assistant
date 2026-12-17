@@ -18,7 +18,7 @@
         },
         "data_description": {
           "entities": "Enheder der overvåges for tilgængelighed. Disse er fuldt overvåget og inkluderet i alle KPI'er og advarsler.",
-          "non_essential_entities": "Enheder der ikke påvirker gruppens sundhedsscore. Synlige på kortet og talt med i totaler, men ekskluderet fra alle KPI'er (tilgængelighed %, offline antal, MTBF, MTTR) og udløser aldrig advarsler. Brug til enheder hvor nedetid er acceptabelt — et TV, en printer, en sæsonenhed."
+          "non_essential_entities": "Enheder der ikke påvirker gruppens sundhedsscore. Synlige på kortet og talt med i totaler, men ekskluderet fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. Brug til enheder hvor nedetid er acceptabelt — et TV, en printer, en sæsonenhed."
         }
       },
       "combined": {
@@ -26,6 +26,19 @@
         "description": "Vælg, hvordan hver gruppe skal klassificeres: Ikke inkluderet, Inkluderet med gruppens egne indstillinger, eller tilsidesæt til Essentiel eller Ikke-essentiel.",
         "data": {
           "combined_name": "Kombineret gruppenavn"
+        }
+      },
+      "label_group": {
+        "title": "Opret etiketgruppe",
+        "description": "Overvåg alle entiteter med en bestemt etiket. Medlemskabet opdateres automatisk, efterhånden som du tilføjer eller fjerner etiketten på entiteter og enheder.",
+        "data": {
+          "group_name": "Gruppenavn",
+          "labels": "Etiketter at overvåge",
+          "non_essential_label": "Ikke-essentielle etiketter"
+        },
+        "data_description": {
+          "labels": "Alle entiteter med en af disse etiketter — direkte eller via deres enhed — overvåges. Gruppen genberegnes automatisk, når du tilføjer eller fjerner etiketter på entiteter og enheder.",
+          "non_essential_label": "Enheder med en af disse etiketter overvåges som ikke-essentielle: de vises og tælles med i totaler, men ekskluderes fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. De tilføjes som medlemmer, også uden en hovedetiket. Lad stå tom for at behandle alle medlemmer som essentielle."
         }
       },
       "monitoring": {
@@ -77,6 +90,7 @@
     "error": {
       "empty_group_name": "Gruppenavnet kan ikke være tomt.",
       "no_entities": "Du skal vælge mindst én entitet.",
+      "no_labels": "Du skal vælge mindst én etiket.",
       "not_enough_groups_selected": "Vælg mindst to grupper at kombinere.",
       "duplicate_entities": "Den samme entitet kan ikke optræde på begge lister. Fjern dubletter, inden du gemmer.",
       "collapse_requires_device_names": "Saml entiteter efter enhed kræver, at „Vis enhedsnavne“ er slået til.",
@@ -95,6 +109,8 @@
         "data": {
           "entities": "Entiteter at overvåge",
           "non_essential_entities": "Ikke-essentielle entiteter",
+          "labels": "Etiketter at overvåge",
+          "non_essential_label": "Ikke-essentielle etiketter",
           "bad_states": "Tilstande betragtet som offline",
           "cooldown": "Ventetid (sekunder)",
           "staleness_threshold": "Inaktivitetstærskel (minutter, 0 = deaktiveret)",
@@ -108,7 +124,7 @@
         },
         "data_description": {
           "signal_enabled": "Spor signalstyrke (dBm) for overvågede enheder og giv besked, når signalkvaliteten falder til 'dårlig'. Efter aktivering bliver du bedt om at tilknytte en signalsensor og vælge netværkstype for hver enhed.",
-          "non_essential_entities": "Enheder der vises og tælles på kortet, men udelukkes fra alle KPI'er (antal offline, tilgængelighed %, MTBF, MTTR) og alarmer. Nyttig til enheder der forventes at være offline (TV i standby, printer slukket mellem jobs).",
+          "non_essential_entities": "Enheder der ikke påvirker gruppens sundhedsscore. Synlige på kortet og talt med i totaler, men ekskluderet fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. Brug til enheder hvor nedetid er acceptabelt — et TV, en printer, en sæsonenhed.",
           "bad_states": "Entitetstilstande, der indikerer, at en entitet er offline (f.eks. unavailable, unknown).",
           "cooldown": "Hvor længe (i sekunder) en entitet skal forblive i en fejltilstand, før den markeres som offline. Forhindrer falske alarmer ved korte afbrydelser.",
           "staleness_threshold": "Hvis en entitet ikke har skiftet tilstand i dette antal minutter, markeres den som forringet. Sæt til 0 for at deaktivere.",
@@ -118,7 +134,9 @@
           "use_device_names": "Vis HA-enhedsnavnet i stedet for entitetens visningsnavn i sensor-tilstandene offline/genoprettet. Falder tilbage til visningsnavn for entiteter, der ikke er tilknyttet en enhed.",
           "collapse_devices": "Virker kun, når 'Vis enhedsnavne' er aktiveret. Når slået til, tælles flere entiteter, der tilhører den samme fysiske enhed, som én i hver sensorværdi, liste og hændelse (offline, lavt batteri, inaktiv, dårligt signal). Entiteter samles kun, når de deler den samme enhed, batteriniveau og signal — entiteter, der ikke er tilknyttet en enhed, samles aldrig, og entiteter på den samme enhed med forskelligt batteri- eller signalniveau forbliver separate. Tilgængelighed %, MTBF og MTTR forbliver pr. entitet. Bemærk: hvis denne gruppe er inkluderet i en kombineret gruppe, anvendes dens samlingsindstilling automatisk i den kombinerede visning — ingen ekstra konfiguration er nødvendig.",
           "staleness_use_last_updated": "Når slået til, nulstiller enhver opdatering fra entiteten — inklusive ændringer af kun attributter eller gentagne rapporter med samme værdi — inaktivitetstimeren. Når slået fra (standard), tæller kun en ændring i hovedtilstanden. Slå til for enheder, der rapporterer ofte, men sjældent ændrer værdi (f.eks. temperatur eller effekt, der holder sig stabil).",
-          "entities": "Enheder der overvåges for tilgængelighed. Disse er fuldt overvåget og inkluderet i alle KPI'er og advarsler."
+          "entities": "Enheder der overvåges for tilgængelighed. Disse er fuldt overvåget og inkluderet i alle KPI'er og advarsler.",
+          "labels": "Alle entiteter med en af disse etiketter — direkte eller via deres enhed — overvåges. Gruppen genberegnes automatisk, når du tilføjer eller fjerner etiketter på entiteter og enheder.",
+          "non_essential_label": "Enheder med en af disse etiketter overvåges som ikke-essentielle: de vises og tælles med i totaler, men ekskluderes fra tilgængelighed %, offline antal, MTBF, MTTR og de primære problemsensorer (som har separate ikke-essentielle versioner). Hændelser udløses stadig for dem i denne gruppe; kombinerede grupper videresender kun essentielle enheder. De tilføjes som medlemmer, også uden en hovedetiket. Lad stå tom for at behandle alle medlemmer som essentielle."
         }
       },
       "combined_init": {
@@ -146,7 +164,9 @@
       "collapse_requires_device_names": "Saml entiteter efter enhed kræver, at „Vis enhedsnavne“ er slået til.",
       "already_configured": "En gruppe med dette navn findes allerede.",
       "empty_group_name": "Gruppenavnet kan ikke være tomt.",
-      "not_enough_groups_selected": "Vælg mindst to grupper at kombinere."
+      "not_enough_groups_selected": "Vælg mindst to grupper at kombinere.",
+      "no_labels": "Du skal vælge mindst én etiket.",
+      "no_entities": "Du skal vælge mindst én entitet."
     },
     "abort": {
       "not_enough_groups": "Denne kombinerede gruppe har ikke længere nok kildegrupper indlæst. Tilføj flere grupper først."
@@ -285,7 +305,8 @@
     "entry_type": {
       "options": {
         "group": "Overvåg entiteter",
-        "combined_group": "Kombiner grupper"
+        "combined_group": "Kombiner grupper",
+        "label_group": "Overvåg via etiket"
       }
     },
     "combined_group_override": {

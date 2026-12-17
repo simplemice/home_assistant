@@ -47,35 +47,25 @@
             "wrong_api_key": "Ogiltig API-nyckel. Ange en giltig API-nyckel.",
             "invalid_url": "Ogiltig URL. Ange en giltig URL.",
             "invalid_enabled_features": "En eller flera valda funktioner stöds inte.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "Den valda modellen stöder inte resonemangsalternativ.",
-            "unsupported_prompt_caching_model": "Den valda modellen stöder inte lokal svarscache.",
-            "unsupported_structured_outputs_model": "Den valda modellen stöder inte strukturerade utdata.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "Ytterligare textalternativ för begäran kan inte åsidosätta modell, meddelanden eller stream. Använd de dedikerade fälten istället.",
-            "max_completion_tokens_exceeded": "Den valda modellen stöder inte så många maxavslutande tokens.",
-            "invalid_voice": "Den valda rösten är inte tillgänglig för den valda modellen.",
-            "select_voice_for_model": "Välj en röst för den valda modellen.",
             "required": "Detta fält är obligatoriskt.",
             "unknown": "Oväntat fel vid validering av API-nyckeln. Försök igen.",
-            "unknown_error": "Oväntat fel — försök igen.",
-            "ffmpeg_required": "Installera ffmpeg för att aktivera det här alternativet.",
-            "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Oväntat fel — försök igen."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Kunde inte ansluta till Groq. Kontrollera din nätverksanslutning och försök igen.",
+            "duplicate_api_key": "Ett annat Groq-konto använder redan denna API-nyckel.",
+            "invalid_auth": "Ogiltig Groq API-nyckel. Ange en giltig nyckel.",
+            "unknown": "Oväntat fel vid validering av API-nyckeln. Försök igen."
+        },
         "step": {
             "init": {
                 "title": "Konfigurera Groq-alternativ",
                 "data": {
-                    "api_key": "Groq API-nyckel"
+                    "api_key": "Groq API-nyckel",
+                    "reset_sample_rate": "Använd standardvärdet för samplingsfrekvens",
+                    "reset_speed": "Använd standardhastighet"
                 },
                 "data_description": {
                     "api_key": "Valfri ersättningsnyckel för API för detta Groq-konto."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "Det här Groq-kontot har inga aktiva modeller som stöder tjänsten. Kontrollera modellåtkomsten i Groq-konsolen och försök igen.",
                 "model_unavailable": "Den valda modellen är inte längre tillgänglig för tjänsten. Starta konfigurationen igen och välj en tillgänglig modell."
             },
+            "error": {
+                "invalid_response_format": "Ogiltigt svarsformat.",
+                "unsupported_reasoning_model": "Den valda modellen stöder inte resonemangsalternativ.",
+                "unsupported_prompt_caching_model": "Den valda modellen stöder inte lokal svarscache.",
+                "unsupported_structured_outputs_model": "Den valda modellen stöder inte strukturerade utdata.",
+                "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "Ytterligare textalternativ för begäran kan inte åsidosätta modell, meddelanden eller stream. Använd de dedikerade fälten istället.",
+                "max_completion_tokens_exceeded": "Den valda modellen stöder inte så många maxavslutande tokens.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "Webbsökning kräver en GPT-OSS-modell som stöds.",
+                "browser_search_structured_output": "Webbsökning kan inte kombineras med strukturerade svar.",
+                "invalid_reasoning_effort": "Välj en resonemangsnivå som modellen stöder eller ta bort reasoning_effort från de avancerade alternativen för begäran."
+            },
             "step": {
                 "text_generation": {
                     "title": "Textgenerering",
@@ -104,6 +109,7 @@
                         "model": "Modell",
                         "system_prompt": "Systemprompt",
                         "temperature": "Temperatur",
+                        "reset_temperature": "Använd standardtemperatur",
                         "advanced_options": "Konfigurera ytterligare förfrågningsalternativ",
                         "protect_free_tier": "Free-Leer Protection",
                         "llm_hass_api": "Home Assistant LLM API"
@@ -115,29 +121,29 @@
                         "temperature": "Styr svarsvariation. Lägre värden är mer förutsägbara; högre värden är mer kreativa.",
                         "advanced_options": "Öppnar ytterligare kontroller för mindre vanliga Groq chattförfrågningar.",
                         "protect_free_tier": "När Groq rapporterar att denna tjänst har nått en begäran eller token-gräns, pausar Home Assistant endast denna tjänst tills Groq:s återställningstid innan den skickar fler förfrågningar.",
-                        "llm_hass_api": "Home Assistant LLM APIs that this Assist agent may use for tool calls. Leave empty to disable Home Assistant tool access."
+                        "llm_hass_api": "Använd Device control för delade röstkonfigurationer i Assist. Använd Home Assistant (admin only) i en separat agent för administratörer. Om du väljer båda verktygsuppsättningarna kan bara administratörer använda hela agenten. Lämna fältet tomt för att stänga av åtkomst till Home Assistant-verktygen."
                     }
                 },
                 "text_generation_advanced": {
                     "title": "Ytterligare alternativ för textgenerering",
                     "data": {
-                        "max_tokens": "Max fullbordande tokens",
+                        "max_tokens": "Maximalt antal token i svaret",
                         "top_p": "Top P",
                         "stop": "Stoppsekvenser",
-                        "seed": "Frö",
+                        "seed": "Seed",
                         "service_tier": "Servicenivå",
                         "stream": "Streama Assist-svar",
                         "reasoning_effort": "Resonerande ansträngning",
                         "reasoning_format": "Resoneringsformat",
                         "include_reasoning": "Inkludera resonemang",
                         "prompt_caching": "Lokal svarscache",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Använd strukturerade utdata",
                         "schema_name": "Schemanamn",
                         "schema": "JSON schema",
                         "strict": "Strikt schemaläge",
                         "request_body_options": "Ytterligare textalternativ för begäran",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Återställ standardvärden för"
                     },
                     "data_description": {
                         "max_tokens": "Begränsar antalet tokens Groq kan generera i svaret.",
@@ -150,12 +156,11 @@
                         "reasoning_format": "Hur resonemangsmodeller som stöds avslöjar resonemangsinnehåll.",
                         "include_reasoning": "Begär resonemangsinnehåll på modeller som stöds när inget resonemangsformat är inställt.",
                         "prompt_caching": "Cacher som matchar Home Assistant-tjänstsvar lokalt för modeller som stöds.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "Begär JSON som följer det konfigurerade schemat när denna tjänst används för datagenerering.",
                         "schema_name": "En kort identifierare skickad till Groq med schemat.",
                         "schema": "JSON Schema-objekt skickat som response_format.json_schema.schema.",
                         "strict": "Använder Groq begränsad avkodning när den valda modellen stöder strikt strukturerade utdata.",
-                        "request_body_options": "JSON-objektet slogs samman med begäran om chattslutförande. Använd det här fältet för varje Groq chatt-skapande textalternativ som inte visas som ett dedikerat fält, inklusive citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "JSON-objektet slogs samman med begäran om chattslutförande. Använd det här fältet för varje Groq chatt-skapande textalternativ som inte visas som ett dedikerat fält, inklusive citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
@@ -183,7 +188,7 @@
                         "model": "Modell",
                         "language": "Språk",
                         "prompt": "Ordförråd och sammanhang",
-                        "protect_free_tier": "Free-Leer Protection"
+                        "protect_free_tier": "Skydd för gratiskvoten"
                     },
                     "data_description": {
                         "name": "Ett vänligt namn för denna Tal-till-Text-tjänsteinstans.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "Det här Groq-kontot har inga aktiva modeller som stöder tjänsten. Kontrollera modellåtkomsten i Groq-konsolen och försök igen.",
                 "model_unavailable": "Den valda modellen är inte längre tillgänglig för tjänsten. Starta konfigurationen igen och välj en tillgänglig modell."
             },
+            "error": {
+                "invalid_response_format": "Ogiltigt svarsformat.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "Samplingsfrekvenser som stöds för OGG (Hz) — 8000, 16000, 24000, 48000. Välj ”Använd standardvärdet för samplingsfrekvens” för att återställa den ärvda samplingsfrekvensen.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "Den valda rösten är inte tillgänglig för den valda modellen.",
+                "select_voice_for_model": "Välj en röst för den valda modellen.",
+                "ffmpeg_required": "Installera ffmpeg för att aktivera det här alternativet."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Text-till-tal",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Free-Leer Protection",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Använd standardvärdet för samplingsfrekvens",
+                        "reset_speed": "Använd standardhastighet"
                     },
                     "data_description": {
                         "name": "Ett vänligt namn för denna text-till-tal-tjänsteinstans.",
@@ -254,13 +271,15 @@
                         "name": "Namn",
                         "model": "Modell",
                         "system_prompt": "Systemprompt",
-                        "protect_free_tier": "Free-Leer Protection"
+                        "protect_free_tier": "Free-Leer Protection",
+                        "prompt_caching": "Lokal svarscache"
                     },
                     "data_description": {
                         "name": "Ett vänligt namn för denna tjänsteinstans för bildigenkänning.",
                         "model": "Visionsmodellen Groq som används för att inspektera bilder.",
                         "system_prompt": "Valfria instruktioner som vägleder hur bildfrågor besvaras.",
-                        "protect_free_tier": "När Groq rapporterar att den här tjänsten har nått en begäran eller token-gräns, pausar Home Assistant endast denna tjänst tills Groq:s återställningstid innan den skickar fler förfrågningar."
+                        "protect_free_tier": "När Groq rapporterar att den här tjänsten har nått en begäran eller token-gräns, pausar Home Assistant endast denna tjänst tills Groq:s återställningstid innan den skickar fler förfrågningar.",
+                        "prompt_caching": "Återanvänd lokalt sparade svar för samma bild och instruktion."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "Groq tjänstmodellkonfiguration är ogiltig",
             "description": "Groq-tjänsten {service_name} är konfigurerad att använda modellen {model}, men den modellen är inte känd för att stödja {feature}. Välj en modell som stöder denna tjänstetyp."
+        },
+        "model_terms": {
+            "title": "Granska villkoren för Groq-modellen",
+            "description": "Läs villkoren för {model} i Groq-konsolen. Godkänn dem om du samtycker eller välj en annan modell för tjänsten."
+        },
+        "model_permissions": {
+            "title": "Åtkomsten till Groq-modellen är begränsad",
+            "description": "Kontrollera att både din organisation och ditt projekt i Groq tillåter {model} eller välj en annan modell för tjänsten."
+        },
+        "model_retired": {
+            "title": "Välj en ny Groq-modell",
+            "description": "Groq erbjuder inte längre {model} för det här kontot. Konfigurera den berörda tjänsten på nytt. Prova Qwen 3.8 för bilder eller GPT-OSS för text. Om du använde Compound bör du granska inställningarna för webbsökning separat."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Välj en ljudfil eller lokal ljudsökväg"
         },
         "audio_too_large": {
-            "message": "Det valda ljudet är för stort; maximal storlek är {limit_mb} MB"
+            "message": "Det valda ljudet är för stort; maximal storlek är {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "Groq returnerade ett ogiltigt svar"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "Webbsökning kräver en GPT-OSS-modell som stöds."
+        },
+        "browser_search_structured_output": {
+            "message": "Webbsökning kan inte kombineras med strukturerade svar."
+        },
+        "invalid_sampling_option": {
+            "message": "Korrigera eller återställ den sparade Groq-inställningen {option}."
+        },
+        "invalid_chat_response_format": {
+            "message": "Ange response_format som en textsträng eller ett objekt där fältet type inte är tomt."
+        },
+        "registry_conflict": {
+            "message": "Ett entitets-ID eller enhets-ID för Groq tillhör redan en annan tjänst. Lös konflikten i registret innan du läser in det här kontot igen."
+        },
+        "structured_incompatible": {
+            "message": "Svar enligt ett JSON-schema kan inte kombineras med strömning eller verktyg."
+        },
+        "strict_unsupported": {
+            "message": "Stäng av strikt läge eller välj en kompatibel modell."
+        },
+        "strict_schema_invalid": {
+            "message": "Ange false för additionalProperties för varje objekt och ta med alla egenskaper i required."
+        },
+        "image_request_too_large": {
+            "message": "Bildförfrågningar får vara högst 20 MB inklusive base64-data, instruktioner och historik. Använd mindre bilder."
+        },
+        "long_recording_format": {
+            "message": "Långa inspelningar kräver JSON utan tidsstämplar."
+        },
+        "audio_busy": {
+            "message": "Ljudbearbetningen är upptagen. Försök igen när ett annat jobb är klart."
+        },
+        "schema_required": {
+            "message": "Ange ett schema eller ta bort strict och schema_name."
+        },
+        "long_recording_duration": {
+            "message": "Långa inspelningar får vara högst 30 minuter."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Välj en resonemangsnivå som modellen stöder eller ta bort reasoning_effort från de avancerade alternativen för begäran."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "JSON-schema",
+                    "description": "Valfritt JSON-schema för strukturerade svar från kompatibla modeller."
+                },
+                "schema_name": {
+                    "name": "Schemanamn",
+                    "description": "Namn som skickas till Groq tillsammans med schemat. Använd bokstäver, siffror, understreck eller bindestreck."
+                },
+                "strict": {
+                    "name": "Strikt läge",
+                    "description": "Kräv att svaret följer schemat om modellen har stöd för strikt läge."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Transkribera ljud",
+            "description": "Transkribera en ljudfil med en konfigurerad tal-till-text-tjänst från Groq.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Groq-konto",
+                    "description": "Välj vilket Groq-konto som ska användas. Utelämna fältet om bara ett konto är konfigurerat."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Groq-tjänst",
+                    "description": "Välj en konfigurerad tal-till-text-tjänst. När integrationen körs visar Home Assistant de inlästa Groq-tjänsterna i listrutan."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Ljudfil",
+                    "description": "Välj en ljudfil från mediebiblioteket i Home Assistant. Utelämna fältet om du använder en lokal sökväg."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "Lokal sökväg till ljudfil",
+                    "description": "Den valfria sökvägen måste vara tillåten i allowlist_external_dirs i Home Assistant. Utelämna fältet om du väljer en fil från mediebiblioteket."
                 },
                 "model": {
-                    "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "name": "Modell",
+                    "description": "Du kan välja en annan tal-till-text-modell från Groq. Utelämna fältet för att använda den valda tjänstens modell."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Språk",
+                    "description": "Du kan ange språket i inspelningen. Utelämna fältet för att använda den valda tjänstens språk."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Ordförråd och sammanhang",
+                    "description": "Du kan ange sammanhang eller ge stavningstips. Utelämna fältet för att använda den valda tjänstens ordförråd och sammanhang."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Svarsformat",
+                    "description": "JSON returnerar text. Detaljerad JSON innehåller även information om tidpunkter och talkvalitet."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Tidsstämplar",
+                    "description": "Välj tidsstämplar för ord, segment eller båda. Kräver detaljerad JSON."
+                },
+                "long_recording": {
+                    "name": "Lång inspelning",
+                    "description": "Använd ffmpeg lokalt för inspelningar på upp till 64 MiB och 30 minuter. Uppladdning av överlappande delar kan öka användningen av Groq. Kräver JSON utan tidsstämplar."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "Detaljerad JSON"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Ord",
+                "segment": "Segment"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Maximalt antal token i svaret",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Stoppsekvenser"
             }
         }
     }

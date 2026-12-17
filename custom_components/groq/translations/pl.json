@@ -47,35 +47,25 @@
             "wrong_api_key": "Nieprawidłowy klucz API. Proszę wprowadzić prawidłowy klucz API.",
             "invalid_url": "Nieprawidłowy URL. Proszę wprowadzić prawidłowy kod URL.",
             "invalid_enabled_features": "Jedna lub więcej wybranych funkcji nie jest obsługiwanych.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "Wybrany model nie obsługuje opcji wnioskowania.",
-            "unsupported_prompt_caching_model": "Wybrany model nie obsługuje lokalnego buforowania odpowiedzi.",
-            "unsupported_structured_outputs_model": "Wybrany model nie obsługuje wyjść strukturalnych.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "Dodatkowe opcje treści żądania nie mogą zastąpić modelu, komunikatów ani strumienia. Zamiast tego użyj dedykowanych pól.",
-            "max_completion_tokens_exceeded": "Wybrany model nie obsługuje tylu żetonów maksymalnego ukończenia.",
-            "invalid_voice": "Wybrany głos nie jest dostępny dla wybranego modelu.",
-            "select_voice_for_model": "Wybierz głos dla wybranego modelu.",
             "required": "To pole jest wymagane.",
             "unknown": "Nieoczekiwany błąd podczas sprawdzania klucza API. Spróbuj ponownie.",
-            "unknown_error": "Nieoczekiwany błąd — spróbuj ponownie.",
-            "ffmpeg_required": "Zainstaluj ffmpeg, aby włączyć tę opcję.",
-            "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Nieoczekiwany błąd — spróbuj ponownie."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Nie można połączyć się z Groq. Sprawdź połączenie sieciowe i spróbuj ponownie.",
+            "duplicate_api_key": "Inne konto Groq używa już tego klucza API.",
+            "invalid_auth": "Nieprawidłowy klucz Groq API. Proszę wprowadzić prawidłowy klucz.",
+            "unknown": "Nieoczekiwany błąd podczas sprawdzania klucza API. Spróbuj ponownie."
+        },
         "step": {
             "init": {
                 "title": "Skonfiguruj opcje Groq",
                 "data": {
-                    "api_key": "Klucz Groq API"
+                    "api_key": "Klucz Groq API",
+                    "reset_sample_rate": "Użyj domyślnej częstotliwości próbkowania",
+                    "reset_speed": "Użyj domyślnej prędkości"
                 },
                 "data_description": {
                     "api_key": "Opcjonalny zamienny klucz API dla tego konta Groq."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "To konto Groq nie ma aktywnych modeli zgodnych z tą usługą. Sprawdź dostęp do modeli w konsoli Groq i spróbuj ponownie.",
                 "model_unavailable": "Wybrany model nie jest już dostępny dla tej usługi. Uruchom konfigurację ponownie i wybierz dostępny model."
             },
+            "error": {
+                "invalid_response_format": "Nieprawidłowy format odpowiedzi.",
+                "unsupported_reasoning_model": "Wybrany model nie obsługuje opcji wnioskowania.",
+                "unsupported_prompt_caching_model": "Wybrany model nie obsługuje lokalnego buforowania odpowiedzi.",
+                "unsupported_structured_outputs_model": "Wybrany model nie obsługuje wyjść strukturalnych.",
+                "unsupported_tool_calling_model": "The selected model is not known to support Home Assistant tool calls.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "Dodatkowe opcje treści żądania nie mogą zastąpić modelu, komunikatów ani strumienia. Zamiast tego użyj dedykowanych pól.",
+                "max_completion_tokens_exceeded": "Wybrany model nie obsługuje tylu żetonów maksymalnego ukończenia.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "Wyszukiwanie w internecie wymaga obsługiwanego modelu GPT-OSS.",
+                "browser_search_structured_output": "Wyszukiwania w internecie nie można łączyć z ustrukturyzowanymi odpowiedziami.",
+                "invalid_reasoning_effort": "Wybierz poziom rozumowania obsługiwany przez model lub usuń reasoning_effort z zaawansowanych opcji żądania."
+            },
             "step": {
                 "text_generation": {
                     "title": "Generowanie tekstu",
@@ -104,6 +109,7 @@
                         "model": "Modelka",
                         "system_prompt": "Komunikat systemowy",
                         "temperature": "Temperatura",
+                        "reset_temperature": "Użyj domyślnej temperatury",
                         "advanced_options": "Skonfiguruj dodatkowe opcje żądań",
                         "protect_free_tier": "Bezpłatna ochrona",
                         "llm_hass_api": "Home Assistant LLM API"
@@ -115,29 +121,29 @@
                         "temperature": "Kontroluje zmienność reakcji. Niższe wartości są bardziej przewidywalne; wyższe wartości są bardziej kreatywne.",
                         "advanced_options": "Otwiera dodatkowe ustawienia rzadziej spotykanych opcji żądań czatu w Groq.",
                         "protect_free_tier": "Kiedy Groq zgłosi, że ta usługa osiągnęła limit żądań lub tokenów, Home Assistant wstrzymuje tylko tę usługę do czasu zresetowania Groq, zanim wyśle ​​więcej żądań.",
-                        "llm_hass_api": "Home Assistant LLM APIs that this Assist agent may use for tool calls. Leave empty to disable Home Assistant tool access."
+                        "llm_hass_api": "Wybierz Device control dla współdzielonych konfiguracji głosowych Assist. Użyj Home Assistant (admin only) w osobnym agencie dla administratorów. Jeśli wybierzesz oba zestawy narzędzi, z całego agenta będą mogli korzystać wyłącznie administratorzy. Pozostaw pole puste, aby wyłączyć dostęp do narzędzi Home Assistant."
                     }
                 },
                 "text_generation_advanced": {
                     "title": "Dodatkowe opcje generowania tekstu",
                     "data": {
-                        "max_tokens": "Maksymalna liczba żetonów ukończenia",
-                        "top_p": "Góra str",
-                        "stop": "Zatrzymaj sekwencje",
-                        "seed": "Nasiona",
+                        "max_tokens": "Maksymalna liczba tokenów odpowiedzi",
+                        "top_p": "Top P",
+                        "stop": "Sekwencje zatrzymania",
+                        "seed": "Seed",
                         "service_tier": "Poziom usług",
                         "stream": "Przesyłaj strumieniowo odpowiedzi Assist",
                         "reasoning_effort": "Wysiłek rozumowania",
                         "reasoning_format": "Format rozumowania",
                         "include_reasoning": "Dołącz uzasadnienie",
                         "prompt_caching": "Lokalna pamięć podręczna odpowiedzi",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Użyj ustrukturyzowanych wyników",
                         "schema_name": "Nazwa schematu",
                         "schema": "JSON schema",
                         "strict": "Tryb ścisłego schematu",
                         "request_body_options": "Dodatkowe opcje treści żądania",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Przywróć wartości domyślne dla"
                     },
                     "data_description": {
                         "max_tokens": "Ogranicza liczbę tokenów, które Groq może wygenerować w odpowiedzi.",
@@ -150,12 +156,11 @@
                         "reasoning_format": "Jak obsługiwane modele rozumowania ujawniają treść rozumowania.",
                         "include_reasoning": "Żąda treści uzasadnienia w obsługiwanych modelach, gdy nie ustawiono żadnego formatu rozumowania.",
                         "prompt_caching": "Lokalnie buforuje odpowiedzi serwisowe Home Assistant dla obsługiwanych modeli.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "Żąda JSON zgodnego ze skonfigurowanym schematem, gdy ta usługa jest używana do generowania danych.",
                         "schema_name": "Krótki identyfikator wysyłany do Groq wraz ze schematem.",
                         "schema": "Obiekt JSON Schema przesłany jako response_format.json_schema.schema.",
                         "strict": "Używa ograniczonego dekodowania Groq, gdy wybrany model obsługuje ściśle ustrukturyzowane wyjścia.",
-                        "request_body_options": "Obiekt JSON został scalony z treścią żądania zakończenia czatu. Użyj tego pola dla każdej opcji tworzenia czatu Groq, która nie jest pokazana jako dedykowane pole, w tym citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "Obiekt JSON został scalony z treścią żądania zakończenia czatu. Użyj tego pola dla każdej opcji tworzenia czatu Groq, która nie jest pokazana jako dedykowane pole, w tym citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
@@ -179,11 +184,11 @@
                 "speech_to_text": {
                     "title": "Zamiana mowy na tekst",
                     "data": {
-                        "name": "Imię",
-                        "model": "Modelka",
+                        "name": "Nazwa",
+                        "model": "Model",
                         "language": "Język",
                         "prompt": "Słownictwo i kontekst",
-                        "protect_free_tier": "Bezpłatna ochrona"
+                        "protect_free_tier": "Ochrona bezpłatnego planu"
                     },
                     "data_description": {
                         "name": "Przyjazna nazwa tej instancji usługi zamiany mowy na tekst.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "To konto Groq nie ma aktywnych modeli zgodnych z tą usługą. Sprawdź dostęp do modeli w konsoli Groq i spróbuj ponownie.",
                 "model_unavailable": "Wybrany model nie jest już dostępny dla tej usługi. Uruchom konfigurację ponownie i wybierz dostępny model."
             },
+            "error": {
+                "invalid_response_format": "Nieprawidłowy format odpowiedzi.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "Obsługiwane częstotliwości próbkowania OGG (Hz) — 8000, 16000, 24000, 48000. Aby usunąć odziedziczoną częstotliwość, wybierz „Użyj domyślnej częstotliwości próbkowania”.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "Wybrany głos nie jest dostępny dla wybranego modelu.",
+                "select_voice_for_model": "Wybierz głos dla wybranego modelu.",
+                "ffmpeg_required": "Zainstaluj ffmpeg, aby włączyć tę opcję."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Zamiana tekstu na mowę",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Bezpłatna ochrona",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Użyj domyślnej częstotliwości próbkowania",
+                        "reset_speed": "Użyj domyślnej prędkości"
                     },
                     "data_description": {
                         "name": "Przyjazna nazwa tej instancji usługi zamiany tekstu na mowę.",
@@ -254,13 +271,15 @@
                         "name": "Imię",
                         "model": "Modelka",
                         "system_prompt": "Komunikat systemowy",
-                        "protect_free_tier": "Bezpłatna ochrona"
+                        "protect_free_tier": "Bezpłatna ochrona",
+                        "prompt_caching": "Lokalna pamięć podręczna odpowiedzi"
                     },
                     "data_description": {
                         "name": "Przyjazna nazwa tej instancji usługi rozpoznawania obrazu.",
                         "model": "Model wizyjny Groq używany do kontroli obrazów.",
                         "system_prompt": "Opcjonalne instrukcje pokazujące, jak odpowiadać na pytania dotyczące obrazów.",
-                        "protect_free_tier": "Gdy Groq zgłosi, że ta usługa osiągnęła limit żądań lub tokenów, Home Assistant wstrzymuje tylko tę usługę do czasu resetu Groq, po czym wysyła kolejne żądania."
+                        "protect_free_tier": "Gdy Groq zgłosi, że ta usługa osiągnęła limit żądań lub tokenów, Home Assistant wstrzymuje tylko tę usługę do czasu resetu Groq, po czym wysyła kolejne żądania.",
+                        "prompt_caching": "Użyj ponownie odpowiedzi zapisanych lokalnie dla tego samego obrazu i polecenia."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "Konfiguracja modelu usługi Groq jest nieprawidłowa",
             "description": "Usługa Groq {service_name} jest skonfigurowana do korzystania z modelu {model}, ale nie wiadomo, czy ten model obsługuje {feature}. Wybierz model obsługujący ten typ usługi."
+        },
+        "model_terms": {
+            "title": "Sprawdź warunki korzystania z modelu Groq",
+            "description": "Przeczytaj warunki korzystania z modelu {model} w konsoli Groq. Jeśli się z nimi zgadzasz, zaakceptuj je lub wybierz inny model dla tej usługi."
+        },
+        "model_permissions": {
+            "title": "Dostęp do modelu Groq jest ograniczony",
+            "description": "Sprawdź, czy zarówno organizacja, jak i projekt w Groq zezwalają na użycie modelu {model}, lub wybierz inny model dla tej usługi."
+        },
+        "model_retired": {
+            "title": "Wybierz zastępczy model Groq",
+            "description": "Groq nie oferuje już modelu {model} dla tego konta. Skonfiguruj ponownie daną usługę. Wypróbuj Qwen 3.8 do obrazów lub GPT-OSS do tekstu. Jeśli korzystano z Compound, sprawdź oddzielnie ustawienia wyszukiwania w sieci."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Wybierz plik audio lub lokalną ścieżkę audio"
         },
         "audio_too_large": {
-            "message": "Wybrany plik audio jest za duży; maksymalny rozmiar to {limit_mb} MB"
+            "message": "Wybrany plik audio jest za duży; maksymalny rozmiar to {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "Groq zwrócił nieprawidłową odpowiedź"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "Wyszukiwanie w internecie wymaga obsługiwanego modelu GPT-OSS."
+        },
+        "browser_search_structured_output": {
+            "message": "Wyszukiwania w internecie nie można łączyć z ustrukturyzowanymi odpowiedziami."
+        },
+        "invalid_sampling_option": {
+            "message": "Popraw lub zresetuj zapisaną opcję Groq {option}."
+        },
+        "invalid_chat_response_format": {
+            "message": "Ustaw wartość response_format na ciąg znaków lub obiekt z niepustym polem type."
+        },
+        "registry_conflict": {
+            "message": "Identyfikator encji lub urządzenia Groq należy już do innej usługi. Rozwiąż konflikt w rejestrze przed ponownym wczytaniem tego konta."
+        },
+        "structured_incompatible": {
+            "message": "Odpowiedzi zgodnych ze schematem JSON nie można łączyć z przesyłaniem strumieniowym ani narzędziami."
+        },
+        "strict_unsupported": {
+            "message": "Wyłącz tryb ścisły lub wybierz zgodny model."
+        },
+        "strict_schema_invalid": {
+            "message": "W każdym obiekcie ustaw additionalProperties na false i umieść wszystkie właściwości na liście required."
+        },
+        "image_request_too_large": {
+            "message": "Żądanie z obrazami nie może przekraczać 20 MB łącznie z danymi w base64, instrukcjami i historią. Użyj mniejszych obrazów."
+        },
+        "long_recording_format": {
+            "message": "Długie nagrania wymagają formatu JSON bez znaczników czasu."
+        },
+        "audio_busy": {
+            "message": "Przetwarzanie dźwięku jest zajęte. Spróbuj ponownie po zakończeniu innego zadania."
+        },
+        "schema_required": {
+            "message": "Podaj schemat lub usuń strict i schema_name."
+        },
+        "long_recording_duration": {
+            "message": "Długie nagrania mogą trwać do 30 minut."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Wybierz poziom rozumowania obsługiwany przez model lub usuń reasoning_effort z zaawansowanych opcji żądania."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "Schemat JSON",
+                    "description": "Opcjonalny schemat JSON dla odpowiedzi strukturalnych ze zgodnych modeli."
+                },
+                "schema_name": {
+                    "name": "Nazwa schematu",
+                    "description": "Nazwa wysyłana do Groq wraz ze schematem. Używaj liter, cyfr, podkreśleń lub łączników."
+                },
+                "strict": {
+                    "name": "Tryb ścisły",
+                    "description": "Wymuś zgodność ze schematem, jeśli model obsługuje tryb ścisły."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Transkrybuj nagranie",
+            "description": "Transkrybuje plik audio za pomocą skonfigurowanej usługi zamiany mowy na tekst Groq.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Konto Groq",
+                    "description": "Wybierz konto Groq. Jeśli skonfigurowano tylko jedno konto, pozostaw pole puste."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Usługa Groq",
+                    "description": "Wybierz skonfigurowaną usługę zamiany mowy na tekst. Gdy integracja jest aktywna, Home Assistant wyświetla na liście rozwijanej wczytane usługi Groq."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Plik audio",
+                    "description": "Wybierz plik audio z biblioteki multimediów Home Assistant. Jeśli podajesz ścieżkę lokalną, pozostaw pole puste."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "Lokalna ścieżka do pliku audio",
+                    "description": "Opcjonalna ścieżka lokalna musi być dozwolona w ustawieniu allowlist_external_dirs w Home Assistant. Jeśli używasz pliku z biblioteki multimediów, pozostaw pole puste."
                 },
                 "model": {
                     "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "description": "Możesz wybrać inny model zamiany mowy na tekst Groq. Pomiń pole, aby użyć modelu wybranej usługi."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Język",
+                    "description": "Możesz wskazać język nagrania. Pomiń pole, aby użyć języka wybranej usługi."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Słownictwo i kontekst",
+                    "description": "Możesz podać kontekst lub wskazówki dotyczące pisowni. Pomiń pole, aby użyć słownictwa i kontekstu wybranej usługi."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Format odpowiedzi",
+                    "description": "JSON zwraca tekst. Rozszerzony JSON zwraca również metadane dotyczące czasu i jakości mowy."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Znaczniki czasu",
+                    "description": "Wybierz znaczniki czasu dla słów, segmentów lub obu tych jednostek. Wymagany jest rozszerzony JSON."
+                },
+                "long_recording": {
+                    "name": "Długie nagranie",
+                    "description": "Użyj lokalnego programu ffmpeg do nagrań o rozmiarze do 64 MiB i długości do 30 minut. Przesyłanie nakładających się fragmentów może zwiększyć zużycie limitu Groq. Wymagany jest format JSON bez znaczników czasu."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "Szczegółowy JSON"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Słowo",
+                "segment": "Segment"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Maksymalna liczba tokenów odpowiedzi",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Sekwencje zatrzymania"
             }
         }
     }

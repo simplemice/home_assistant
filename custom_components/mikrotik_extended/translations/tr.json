@@ -65,7 +65,9 @@
           "sensor_containers": "Konteyner sensörleri",
           "sensor_environment": "Çevre değişkeni sensörleri",
           "sensor_filter": "Filtre anahtarları",
+          "sensor_interface_lists": "Arayüz listesi üyesi anahtarları",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 güvenlik duvarı anahtarları",
           "sensor_kidcontrol": "Çocuk denetimi",
           "sensor_lte": "LTE / 5G modem sensörleri",
           "sensor_mangle": "Mangle anahtarları",
@@ -90,7 +92,9 @@
           "sensor_containers": "Her konteyner için sensör ve anahtar — Docker benzeri konteynerleri izlemek ve başlatmak/durdurmak için.",
           "sensor_environment": "RouterOS ortam değişkenleri için sensörler.",
           "sensor_filter": "Her Filter kuralı için anahtar — HA'dan güvenlik duvarı filtre kurallarını etkinleştirmek/devre dışı bırakmak için. Uyarı: her filtre kuralı için bir varlık oluşturur.",
+          "sensor_interface_lists": "Her arayüz listesi üyesi için, üyeyi HA'dan etkinleştirmek/devre dışı bırakmak üzere bir anahtar. Uyarı: her arayüz listesi üyesi için bir varlık oluşturur.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Her IPv6 güvenlik duvarı kuralı (filter, raw, NAT ve mangle) için, kuralı HA'dan etkinleştirmek/devre dışı bırakmak üzere bir anahtar. Uyarı: her IPv6 güvenlik duvarı kuralı için bir varlık oluşturur.",
           "sensor_kidcontrol": "Kid Control cihaz profilleri için anahtarlar (internet erişimini duraklatma/devam ettirme).",
           "sensor_lte": "Her LTE veya 5G modem için sensörler: operatör, erişim teknolojisi, sinyal seviyeleri (RSSI, RSRP, RSRQ, SINR, CQI) ve bantlar. Her döngüde modem başına bir ek sorgu yapılır; modemi olmayan yönlendirici sorgulanmaz.",
           "sensor_mangle": "Her Mangle kuralı için anahtar — HA'dan paket işaretleme kurallarını etkinleştirmek/devre dışı bırakmak için. Uyarı: her Mangle kuralı için bir varlık oluşturur.",
@@ -187,7 +191,9 @@
           "sensor_containers": "Konteyner sensörleri",
           "sensor_environment": "Çevre değişkeni sensörleri",
           "sensor_filter": "Filtre anahtarları",
+          "sensor_interface_lists": "Arayüz listesi üyesi anahtarları",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 güvenlik duvarı anahtarları",
           "sensor_kidcontrol": "Çocuk denetimi",
           "sensor_lte": "LTE / 5G modem sensörleri",
           "sensor_mangle": "Mangle anahtarları",
@@ -212,7 +218,9 @@
           "sensor_containers": "Her konteyner için sensör ve anahtar — Docker benzeri konteynerleri izlemek ve başlatmak/durdurmak için.",
           "sensor_environment": "RouterOS ortam değişkenleri için sensörler.",
           "sensor_filter": "Her Filter kuralı için anahtar — HA'dan güvenlik duvarı filtre kurallarını etkinleştirmek/devre dışı bırakmak için. Uyarı: her filtre kuralı için bir varlık oluşturur.",
+          "sensor_interface_lists": "Her arayüz listesi üyesi için, üyeyi HA'dan etkinleştirmek/devre dışı bırakmak üzere bir anahtar. Uyarı: her arayüz listesi üyesi için bir varlık oluşturur.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "Her IPv6 güvenlik duvarı kuralı (filter, raw, NAT ve mangle) için, kuralı HA'dan etkinleştirmek/devre dışı bırakmak üzere bir anahtar. Uyarı: her IPv6 güvenlik duvarı kuralı için bir varlık oluşturur.",
           "sensor_kidcontrol": "Kid Control cihaz profilleri için anahtarlar (internet erişimini duraklatma/devam ettirme).",
           "sensor_lte": "Her LTE veya 5G modem için sensörler: operatör, erişim teknolojisi, sinyal seviyeleri (RSSI, RSRP, RSRQ, SINR, CQI) ve bantlar. Her döngüde modem başına bir ek sorgu yapılır; modemi olmayan yönlendirici sorgulanmaz.",
           "sensor_mangle": "Her Mangle kuralı için anahtar — HA'dan paket işaretleme kurallarını etkinleştirmek/devre dışı bırakmak için. Uyarı: her Mangle kuralı için bir varlık oluşturur.",
@@ -249,6 +257,10 @@
       "title": "{host} için yetersiz API izinleri",
       "description": "RouterOS kullanıcısı **{username}**, **{host}** yönlendiricisinde şu izinlere sahip değil: **{missing}**.\n\nBazı entegrasyon özellikleri çalışmayacak (anahtarlar, yeniden başlatma düğmesi, Kid Control otomatik kurulumu). Bunu düzeltmek için yönlendiricide kullanıcı grubuna eksik politikaları ekleyin:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "{host} üzerinde birbirinden ayırt edilemeyen kurallar",
+      "description": "**{host}** yönlendiricisinde **{menus}** içinde birbirinin aynısı olan veya aynı açıklamayı taşıyan kurallar var. Home Assistant bu kuralların anahtarlarını yalnızca bir numarayla ayırt edebilir; bu numara kuralların ilk görüldüğü sırayı izler.\n\nNumara, Home Assistant yeniden başlatıldığında da kuralında kalır. Bir anahtarın başka bir kuralı denetlemesi yalnızca kurallar yönlendiricide yeniden oluşturulduğunda, örneğin yapılandırma sıfırlandıktan veya bir yedek geri yüklendikten sonra, ya da kaydedilen numaralar kaybolduğunda mümkündür.\n\nYönlendiricide bu kuralların her birine kendine özgü bir açıklama verin. Anahtarlar o zaman kendi kurallarında kalır ve bu ileti kaybolur."
+    },
     "encoding_entity_ids": {
       "title": "Varlık kimlikleri hâlâ okunamayan metin içeriyor ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host}, {target} değişikliğini reddetti. Yönlendiricinin gerekçesi günlükte."

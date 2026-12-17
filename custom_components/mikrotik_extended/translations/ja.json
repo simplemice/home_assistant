@@ -65,7 +65,9 @@
           "sensor_containers": "コンテナセンサー",
           "sensor_environment": "環境変数センサー",
           "sensor_filter": "フィルタースイッチ",
+          "sensor_interface_lists": "インターフェースリストメンバーのスイッチ",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 ファイアウォールスイッチ",
           "sensor_kidcontrol": "キッドコントロール",
           "sensor_lte": "LTE / 5G モデムセンサー",
           "sensor_mangle": "Mangleスイッチ",
@@ -90,7 +92,9 @@
           "sensor_containers": "コンテナごとにセンサーとスイッチを作成し、Docker 類似コンテナの監視と起動/停止を行います。",
           "sensor_environment": "RouterOS 環境変数のセンサーです。",
           "sensor_filter": "Filter ルールごとにスイッチを作成し、HA からファイアウォールフィルタールールを有効/無効にします。警告: フィルタールールごとに 1 つのエンティティが作成されます。",
+          "sensor_interface_lists": "インターフェースリストのメンバーごとにスイッチを作成し、HA からメンバーを有効/無効にします。警告: インターフェースリストのメンバーごとに 1 つのエンティティが作成されます。",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "IPv6 ファイアウォールのルール (filter、raw、NAT、mangle) ごとにスイッチを作成し、HA からルールを有効/無効にします。警告: IPv6 ファイアウォールのルールごとに 1 つのエンティティが作成されます。",
           "sensor_kidcontrol": "Kid Control デバイスプロファイルのスイッチ（インターネットアクセスの一時停止/再開）です。",
           "sensor_lte": "LTE または 5G モデムごとのセンサー: 通信事業者、接続方式、信号レベル（RSSI、RSRP、RSRQ、SINR、CQI）、バンド。ポーリングごとにモデム 1 台につき 1 回の追加クエリが発生します。モデムのないルーターには問い合わせません。",
           "sensor_mangle": "Mangle ルールごとにスイッチを作成し、HA からパケットマーキングルールを有効/無効にします。警告: Mangle ルールごとに 1 つのエンティティが作成されます。",
@@ -187,7 +191,9 @@
           "sensor_containers": "コンテナセンサー",
           "sensor_environment": "環境変数センサー",
           "sensor_filter": "フィルタースイッチ",
+          "sensor_interface_lists": "インターフェースリストメンバーのスイッチ",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "IPv6 ファイアウォールスイッチ",
           "sensor_kidcontrol": "キッドコントロール",
           "sensor_lte": "LTE / 5G モデムセンサー",
           "sensor_mangle": "Mangleスイッチ",
@@ -212,7 +218,9 @@
           "sensor_containers": "コンテナごとにセンサーとスイッチを作成し、Docker 類似コンテナの監視と起動/停止を行います。",
           "sensor_environment": "RouterOS 環境変数のセンサーです。",
           "sensor_filter": "Filter ルールごとにスイッチを作成し、HA からファイアウォールフィルタールールを有効/無効にします。警告: フィルタールールごとに 1 つのエンティティが作成されます。",
+          "sensor_interface_lists": "インターフェースリストのメンバーごとにスイッチを作成し、HA からメンバーを有効/無効にします。警告: インターフェースリストのメンバーごとに 1 つのエンティティが作成されます。",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "IPv6 ファイアウォールのルール (filter、raw、NAT、mangle) ごとにスイッチを作成し、HA からルールを有効/無効にします。警告: IPv6 ファイアウォールのルールごとに 1 つのエンティティが作成されます。",
           "sensor_kidcontrol": "Kid Control デバイスプロファイルのスイッチ（インターネットアクセスの一時停止/再開）です。",
           "sensor_lte": "LTE または 5G モデムごとのセンサー: 通信事業者、接続方式、信号レベル（RSSI、RSRP、RSRQ、SINR、CQI）、バンド。ポーリングごとにモデム 1 台につき 1 回の追加クエリが発生します。モデムのないルーターには問い合わせません。",
           "sensor_mangle": "Mangle ルールごとにスイッチを作成し、HA からパケットマーキングルールを有効/無効にします。警告: Mangle ルールごとに 1 つのエンティティが作成されます。",
@@ -249,6 +257,10 @@
       "title": "{host} の API 権限が不足しています",
       "description": "RouterOS ユーザー **{username}** がルーター **{host}** で次の権限を持っていません: **{missing}**。\n\n一部のインテグレーション機能が動作しません（スイッチ、再起動ボタン、Kid Control 自動設定）。修正するには、ルーターのユーザーグループに不足しているポリシーを追加してください:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "{host} に区別できないルールがあります",
+      "description": "ルーター **{host}** の **{menus}** に、内容が同一のルール、または同じコメントを持つルールがあります。Home Assistant はこれらのスイッチを、ルールを最初に見つけた順に付けた番号でしか区別できません。\n\n番号は Home Assistant を再起動してもそのルールに付いたままです。スイッチが別のルールを操作するようになるのは、設定のリセットやバックアップの復元などでルーター上のルールが作り直された場合、または保存された番号が失われた場合だけです。\n\nルーター上で、これらのルールそれぞれに固有のコメントを付けてください。そうすればスイッチは自分のルールに結び付いたままになり、このメッセージは消えます。"
+    },
     "encoding_entity_ids": {
       "title": "エンティティIDに読み取れない文字が残っています ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "{host} は {target} の変更を拒否しました。ルーター側の理由はログにあります。"

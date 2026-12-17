@@ -40,13 +40,13 @@ from .const import (
     DATA_SECRET_PATH,
     DATA_SERVER_USER_ID,
     DATA_WEBHOOK_ID,
-    DEFAULT_PIP_SPEC,
     DIST_NAME_DEV,
     DIST_NAME_STABLE,
     DOMAIN,
     ENTRY_TYPE_SERVER,
     ENTRY_TYPE_TOOLS,
     ISSUE_PACKAGE_FAILED,
+    ISSUE_RESTART_NEEDED,
     ISSUE_START_FAILED,
     OPT_ENABLE_WEBHOOK,
     OPT_EXTERNAL_URL,
@@ -60,7 +60,7 @@ from .const import (
     WEBHOOK_AUTH_NONE,
 )
 from .embedded_entry import access_enabled, bring_up_in_progress, server_running
-from .spec_dist import version_dist
+from .spec_dist import async_effective_pip_spec, pip_spec_override, version_dist
 from .websocket_api.registry import _enum_value
 
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ _SECRET_OPTION_KEYS = (
     OPT_WEBHOOK_ID_OVERRIDE,
     OPT_SECRET_PATH_OVERRIDE,
 )
-_STARTUP_ISSUE_IDS = (ISSUE_PACKAGE_FAILED, ISSUE_START_FAILED)
+_STARTUP_ISSUE_IDS = (ISSUE_PACKAGE_FAILED, ISSUE_RESTART_NEEDED, ISSUE_START_FAILED)
 # Credentials in a URL's userinfo, e.g. a pip index or tarball URL that never
 # reached the entry (pip echoes its index URLs in errors). Up to the last "@"
 # before the path, so a raw "@" in a password is covered. It does not stop at
@@ -144,23 +144,16 @@ async def _async_server_summary(
     """
     # Lazy import, the embedded chain's convention (embedded_entry.py): only a
     # server-entry install needs the embedded server module.
-    from .embedded_server import (
-        _async_paired_server_requirement,
-        _installed_ha_mcp_version,
-    )
+    from .embedded_server import installed_ha_mcp_version
 
     options = entry.options
-    pip_spec = str(options.get(OPT_PIP_SPEC) or "").strip()
-    # Same test as EmbeddedServerManager: the default spec is no override.
-    override = pip_spec if pip_spec != DEFAULT_PIP_SPEC else ""
-    # The effective spec, as EmbeddedServerManager._resolve_pip_spec resolves it.
-    spec = override or await _async_paired_server_requirement(hass) or DEFAULT_PIP_SPEC
+    spec = await async_effective_pip_spec(hass, options)
     return {
         # Blocking dist-info read; the spec's distribution first, as bring-up.
         "installed_server_version": await hass.async_add_executor_job(
-            _installed_ha_mcp_version, version_dist(spec)
+            installed_ha_mcp_version, version_dist(spec)
         ),
-        "package_override_set": bool(override),
+        "package_override_set": bool(pip_spec_override(options)),
         "access_enabled": access_enabled(entry),
         "running": server_running(hass),
         "bring_up_in_progress": bring_up_in_progress(hass),

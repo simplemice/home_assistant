@@ -47,35 +47,25 @@
             "wrong_api_key": "Neplatný klíč API. Zadejte prosím platný klíč API.",
             "invalid_url": "Neplatné URL. Zadejte prosím platné URL.",
             "invalid_enabled_features": "Jedna nebo více vybraných funkcí není podporováno.",
-            "invalid_response_format": "Invalid response format.",
-            "invalid_sample_rate": "Invalid sample rate.",
-            "invalid_speed": "Invalid speed.",
-            "invalid_vocal_directions": "Default vocal directions must be a single word.",
-            "unsupported_reasoning_model": "Vybraný model nepodporuje možnosti uvažování.",
-            "unsupported_prompt_caching_model": "Vybraný model nepodporuje místní ukládání odpovědí do mezipaměti.",
-            "unsupported_structured_outputs_model": "Vybraný model nepodporuje strukturované výstupy.",
-            "unsupported_tool_calling_model": "Vybraný model není známý podporou volání nástrojů Home Assistant.",
-            "invalid_request_body_options": "Additional request body options must be a JSON object.",
-            "reserved_request_body_option": "Další možnosti těla požadavku nemohou přepsat model, zprávy, stream, tools nebo tool_choice. Místo toho použijte vyhrazená pole.",
-            "max_completion_tokens_exceeded": "Vybraný model nepodporuje tolik tokenů maximálního dokončení.",
-            "invalid_voice": "Vybraný hlas není pro vybraný model dostupný.",
-            "select_voice_for_model": "Vyberte hlas pro vybraný model.",
             "required": "Toto pole je povinné.",
             "unknown": "Neočekávaná chyba při ověřování klíče API. Zkuste to znovu.",
-            "unknown_error": "Neočekávaná chyba – zkuste to prosím znovu.",
-            "ffmpeg_required": "Pro povolení této možnosti nainstalujte ffmpeg.",
-            "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
-            "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
-            "unsupported_browser_search_model": "Browser search requires a supported GPT-OSS model.",
-            "browser_search_structured_output": "Browser search cannot be combined with structured output."
+            "unknown_error": "Neočekávaná chyba – zkuste to prosím znovu."
         }
     },
     "options": {
+        "error": {
+            "cannot_connect": "Nelze se připojit k Groq. Zkontrolujte prosím připojení k síti a zkuste to znovu.",
+            "duplicate_api_key": "Tento klíč API již používá jiný účet Groq.",
+            "invalid_auth": "Neplatný klíč Groq API. Zadejte prosím platný klíč.",
+            "unknown": "Neočekávaná chyba při ověřování klíče API. Zkuste to znovu."
+        },
         "step": {
             "init": {
                 "title": "Nakonfigurujte možnosti Groq",
                 "data": {
-                    "api_key": "Klíč Groq API"
+                    "api_key": "Klíč Groq API",
+                    "reset_sample_rate": "Použít výchozí vzorkovací frekvenci",
+                    "reset_speed": "Použít výchozí rychlost"
                 },
                 "data_description": {
                     "api_key": "Volitelný náhradní klíč API pro tento účet Groq."
@@ -95,6 +85,21 @@
                 "no_compatible_models": "Tento účet Groq nemá žádné aktivní modely kompatibilní s touto službou. Zkontrolujte přístup k modelům v konzoli Groq a zkuste to znovu.",
                 "model_unavailable": "Vybraný model již není pro tuto službu dostupný. Spusťte konfiguraci znovu a vyberte dostupný model."
             },
+            "error": {
+                "invalid_response_format": "Neplatný formát odpovědi.",
+                "unsupported_reasoning_model": "Vybraný model nepodporuje možnosti uvažování.",
+                "unsupported_prompt_caching_model": "Vybraný model nepodporuje místní ukládání odpovědí do mezipaměti.",
+                "unsupported_structured_outputs_model": "Vybraný model nepodporuje strukturované výstupy.",
+                "unsupported_tool_calling_model": "Vybraný model není známý podporou volání nástrojů Home Assistant.",
+                "invalid_request_body_options": "Additional request body options must be a JSON object.",
+                "reserved_request_body_option": "Další možnosti těla požadavku nemohou přepsat model, zprávy, stream, tools nebo tool_choice. Místo toho použijte vyhrazená pole.",
+                "max_completion_tokens_exceeded": "Vybraný model nepodporuje tolik tokenů maximálního dokončení.",
+                "unsupported_compound_builtin_tools_model": "Compound built-in tools are only supported by Groq Compound models.",
+                "invalid_compound_builtin_tools": "One or more selected Compound built-in tools are unsupported or require another selected tool.",
+                "unsupported_browser_search_model": "Vyhledávání na webu vyžaduje podporovaný model GPT-OSS.",
+                "browser_search_structured_output": "Vyhledávání na webu nelze kombinovat se strukturovaným výstupem.",
+                "invalid_reasoning_effort": "Vyberte úroveň uvažování podporovanou modelem nebo odeberte reasoning_effort z pokročilých možností požadavku."
+            },
             "step": {
                 "text_generation": {
                     "title": "Generování textu",
@@ -105,6 +110,7 @@
                         "system_prompt": "Systémová výzva",
                         "llm_hass_api": "Home Assistant LLM API",
                         "temperature": "Teplota",
+                        "reset_temperature": "Použít výchozí teplotu",
                         "advanced_options": "Nakonfigurujte další možnosti požadavku",
                         "protect_free_tier": "Bezplatná ochrana"
                     },
@@ -112,7 +118,7 @@
                         "name": "Popisný název pro tuto službu generování textu. Home Assistant to používá pro entity úloh Assist a AI.",
                         "model": "Chatovací model Groq používaný pro textové odpovědi, konverzace Assist a úlohy generování dat.",
                         "system_prompt": "Pokyny, které vedou model. Výchozí nastavení odpovídá příkazovému řádku AI Home Assistant.",
-                        "llm_hass_api": "Home Assistant LLM API, která tento agent Assist může používat pro volání nástrojů. Ponechte prázdné, chcete-li přístup k nástrojům Home Assistant zakázat.",
+                        "llm_hass_api": "Pro sdílené hlasové konfigurace Assist použijte Device control. Home Assistant (admin only) použijte u samostatného agenta pro správce. Pokud vyberete obě sady nástrojů, celý agent bude dostupný pouze správcům. Pro vypnutí přístupu k nástrojům Home Assistant ponechte pole prázdné.",
                         "temperature": "Řídí variace odezvy. Nižší hodnoty jsou předvídatelnější; vyšší hodnoty jsou kreativnější.",
                         "advanced_options": "Otevírá další ovládací prvky pro méně obvyklé možnosti žádosti o chat Groq.",
                         "protect_free_tier": "Když Groq ohlásí, že tato služba dosáhla limitu požadavku nebo tokenu, Home Assistant pozastaví pouze tuto službu do doby resetování Groq před odesláním dalších požadavků."
@@ -121,23 +127,23 @@
                 "text_generation_advanced": {
                     "title": "Další možnosti generování textu",
                     "data": {
-                        "max_tokens": "Maximální počet žetonů dokončení",
-                        "top_p": "Nahoru P",
-                        "stop": "Zastavte sekvence",
-                        "seed": "Semeno",
+                        "max_tokens": "Maximální počet výstupních tokenů",
+                        "top_p": "Top P",
+                        "stop": "Ukončovací sekvence",
+                        "seed": "Seed",
                         "service_tier": "Úroveň služeb",
                         "stream": "Streamujte odpovědi Assist",
                         "reasoning_effort": "Rozumné úsilí",
                         "reasoning_format": "Formát odůvodnění",
                         "include_reasoning": "Uveďte zdůvodnění",
                         "prompt_caching": "Místní mezipaměť odpovědí",
-                        "compound_builtin_tools": "Compound built-in tools",
                         "structured_outputs": "Používejte strukturované výstupy",
                         "schema_name": "Název schématu",
                         "schema": "JSON schema",
                         "strict": "Režim přísného schématu",
                         "request_body_options": "Další možnosti těla požadavku",
-                        "browser_search": "Browser search"
+                        "browser_search": "Browser search",
+                        "reset_options": "Obnovit výchozí hodnoty pro"
                     },
                     "data_description": {
                         "max_tokens": "Omezuje počet tokenů, které může Groq vygenerovat v odpovědi.",
@@ -150,12 +156,11 @@
                         "reasoning_format": "Jak podporované modely uvažování vystavují obsah uvažování.",
                         "include_reasoning": "Vyžaduje obsah odůvodnění u podporovaných modelů, pokud není nastaven žádný formát odůvodnění.",
                         "prompt_caching": "Mezipaměti odpovídající odpovědím služby Home Assistant lokálně pro podporované modely.",
-                        "compound_builtin_tools": "Allows selected Groq server-side tools for Compound models. Leave empty to block built-in web browsing, website visits, browser automation, code execution, and Wolfram Alpha.",
                         "structured_outputs": "Vyžaduje JSON, které se řídí nakonfigurovaným schématem, když je tato služba použita pro generování dat.",
                         "schema_name": "Krátký identifikátor odeslaný do Groq se schématem.",
                         "schema": "Objekt JSON Schema odeslán jako response_format.json_schema.schema.",
                         "strict": "Používá omezené dekódování Groq, když vybraný model podporuje přísně strukturované výstupy.",
-                        "request_body_options": "Objekt JSON sloučen do těla žádosti o dokončení chatu. Toto pole použijte pro každou možnost vytvoření těla chatu Groq, která není zobrazena jako vyhrazené pole, včetně citation_options, compound_custom, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
+                        "request_body_options": "Objekt JSON sloučen do těla žádosti o dokončení chatu. Toto pole použijte pro každou možnost vytvoření těla chatu Groq, která není zobrazena jako vyhrazené pole, včetně citation_options, disable_tool_validation, documents, exclude_domains, frequency_penalty, function_call, functions, include_domains, logit_bias, logprobs, max_tokens, metadata, n, parallel_tool_calls, presence_penalty, response_format, search_settings, store, stream_options, tool_choice, tools, top_logprobs, and user.",
                         "browser_search": "Allow GPT-OSS to search and browse public websites. Cannot be used with structured output. Search requests bypass the local response cache."
                     }
                 }
@@ -183,7 +188,7 @@
                         "model": "Model",
                         "language": "Jazyk",
                         "prompt": "Slovník a kontext",
-                        "protect_free_tier": "Bezplatná ochrana"
+                        "protect_free_tier": "Ochrana bezplatného tarifu"
                     },
                     "data_description": {
                         "name": "Popisný název pro tuto instanci služby Speech-to-Text.",
@@ -206,6 +211,16 @@
                 "no_compatible_models": "Tento účet Groq nemá žádné aktivní modely kompatibilní s touto službou. Zkontrolujte přístup k modelům v konzoli Groq a zkuste to znovu.",
                 "model_unavailable": "Vybraný model již není pro tuto službu dostupný. Spusťte konfiguraci znovu a vyberte dostupný model."
             },
+            "error": {
+                "invalid_response_format": "Neplatný formát odpovědi.",
+                "invalid_sample_rate": "Invalid sample rate.",
+                "invalid_ogg_sample_rate": "Podporované vzorkovací frekvence OGG (Hz) — 8000, 16000, 24000, 48000. Chcete-li zrušit zděděnou frekvenci, vyberte „Použít výchozí vzorkovací frekvenci“.",
+                "invalid_speed": "Invalid speed.",
+                "invalid_vocal_directions": "Default vocal directions must be a single word.",
+                "invalid_voice": "Vybraný hlas není pro vybraný model dostupný.",
+                "select_voice_for_model": "Vyberte hlas pro vybraný model.",
+                "ffmpeg_required": "Pro povolení této možnosti nainstalujte ffmpeg."
+            },
             "step": {
                 "text_to_speech": {
                     "title": "Převod textu na řeč",
@@ -219,7 +234,9 @@
                         "protect_free_tier": "Bezplatná ochrana",
                         "response_format": "Playback format",
                         "sample_rate": "Sample rate",
-                        "speed": "Speed"
+                        "speed": "Speed",
+                        "reset_sample_rate": "Použít výchozí vzorkovací frekvenci",
+                        "reset_speed": "Použít výchozí rychlost"
                     },
                     "data_description": {
                         "name": "Popisný název pro tuto instanci služby Text-to-Speech.",
@@ -254,13 +271,15 @@
                         "name": "Jméno",
                         "model": "Model",
                         "system_prompt": "Systémová výzva",
-                        "protect_free_tier": "Bezplatná ochrana"
+                        "protect_free_tier": "Bezplatná ochrana",
+                        "prompt_caching": "Místní mezipaměť odpovědí"
                     },
                     "data_description": {
                         "name": "Popisný název pro tuto instanci služby rozpoznávání obrázků.",
                         "model": "Model vidění Groq používaný ke kontrole snímků.",
                         "system_prompt": "Volitelné pokyny, které vedou, jak jsou zodpovězeny otázky týkající se obrázků.",
-                        "protect_free_tier": "Když Groq ohlásí, že tato služba dosáhla limitu požadavku nebo tokenu, Home Assistant pozastaví pouze tuto službu do doby resetování Groq před odesláním dalších požadavků."
+                        "protect_free_tier": "Když Groq ohlásí, že tato služba dosáhla limitu požadavku nebo tokenu, Home Assistant pozastaví pouze tuto službu do doby resetování Groq před odesláním dalších požadavků.",
+                        "prompt_caching": "Pro stejný obrázek a zadání znovu použije místně uložené odpovědi."
                     }
                 }
             }
@@ -323,6 +342,18 @@
         "model_configuration": {
             "title": "Konfigurace servisního modelu Groq je neplatná",
             "description": "Služba Groq {service_name} je nakonfigurována pro použití modelu {model}, ale není známo, že by tento model podporoval {feature}. Vyberte model, který podporuje tento typ služby."
+        },
+        "model_terms": {
+            "title": "Zkontrolujte podmínky modelu Groq",
+            "description": "V konzoli Groq si přečtěte podmínky pro {model}. Pokud s nimi souhlasíte, přijměte je, nebo pro tuto službu vyberte jiný model."
+        },
+        "model_permissions": {
+            "title": "Přístup k modelu Groq je omezený",
+            "description": "Ověřte, zda vaše organizace i projekt v Groq povolují použití modelu {model}, nebo pro tuto službu vyberte jiný model."
+        },
+        "model_retired": {
+            "title": "Vyberte náhradní model Groq",
+            "description": "Groq už pro tento účet nenabízí model {model}. Znovu nastavte dotčenou službu. Pro obrázky vyzkoušejte Qwen 3.8 a pro text GPT-OSS. Pokud jste používali Compound, zkontrolujte zvlášť nastavení vyhledávání na webu."
         }
     },
     "exceptions": {
@@ -411,7 +442,7 @@
             "message": "Vyberte zvukový soubor nebo místní zvukovou cestu"
         },
         "audio_too_large": {
-            "message": "Vybraný zvuk je příliš velký; maximální velikost je {limit_mb} MB"
+            "message": "Vybraný zvuk je příliš velký; maximální velikost je {limit}"
         },
         "request_invalid": {
             "message": "{message}"
@@ -423,7 +454,7 @@
             "message": "The Groq API request failed"
         },
         "invalid_api_response": {
-            "message": "Groq returned an invalid response"
+            "message": "Služba Groq vrátila neplatnou odpověď"
         },
         "rate_limit_exceeded": {
             "message": "Groq’s rate limit was exceeded; try again later"
@@ -478,6 +509,48 @@
         },
         "feature_not_enabled": {
             "message": "The {feature} feature is not enabled for this Groq account"
+        },
+        "unsupported_browser_search_model": {
+            "message": "Vyhledávání na webu vyžaduje podporovaný model GPT-OSS."
+        },
+        "browser_search_structured_output": {
+            "message": "Vyhledávání na webu nelze kombinovat se strukturovaným výstupem."
+        },
+        "invalid_sampling_option": {
+            "message": "Opravte nebo obnovte uloženou volbu Groq {option}."
+        },
+        "invalid_chat_response_format": {
+            "message": "Nastavte response_format na řetězec nebo objekt s neprázdným polem type."
+        },
+        "registry_conflict": {
+            "message": "ID entity nebo zařízení Groq již patří jiné službě. Před opětovným načtením tohoto účtu vyřešte konflikt v registru."
+        },
+        "structured_incompatible": {
+            "message": "Výstup podle schématu JSON nelze kombinovat se streamováním ani s nástroji."
+        },
+        "strict_unsupported": {
+            "message": "Vypněte přísný režim nebo vyberte kompatibilní model."
+        },
+        "strict_schema_invalid": {
+            "message": "U každého objektu nastavte additionalProperties na false a uveďte všechny vlastnosti v seznamu required."
+        },
+        "image_request_too_large": {
+            "message": "Požadavek s obrázky smí mít nejvýše 20 MB včetně dat v base64, pokynů a historie. Použijte menší obrázky."
+        },
+        "long_recording_format": {
+            "message": "Dlouhé nahrávky vyžadují JSON bez časových značek."
+        },
+        "audio_busy": {
+            "message": "Zpracování zvuku je vytížené. Zkuste to po dokončení jiné úlohy."
+        },
+        "schema_required": {
+            "message": "Zadejte schéma nebo odeberte strict a schema_name."
+        },
+        "long_recording_duration": {
+            "message": "Dlouhé nahrávky mohou trvat nejvýše 30 minut."
+        },
+        "invalid_reasoning_effort": {
+            "message": "Vyberte úroveň uvažování podporovanou modelem nebo odeberte reasoning_effort z pokročilých možností požadavku."
         }
     },
     "services": {
@@ -680,6 +753,18 @@
                 "model": {
                     "name": "Model",
                     "description": "Optional Groq vision model override. Choose a known compatible model from the dropdown, or enter a newer Groq vision model ID manually if Groq adds one before this integration is updated. Leave empty to use the selected service model."
+                },
+                "schema": {
+                    "name": "Schéma JSON",
+                    "description": "Volitelné schéma JSON pro strukturovaný výstup u podporovaných modelů."
+                },
+                "schema_name": {
+                    "name": "Název schématu",
+                    "description": "Název odesílaný se schématem do Groq. Použijte písmena, číslice, podtržítka nebo spojovníky."
+                },
+                "strict": {
+                    "name": "Přísný režim",
+                    "description": "Vynutí dodržení schématu, pokud model podporuje přísný režim."
                 }
             }
         },
@@ -722,44 +807,48 @@
             }
         },
         "transcribe_audio": {
-            "name": "Transcribe Audio",
-            "description": "Transcribe an audio file with a configured Groq Speech-to-Text service.",
+            "name": "Přepsat zvuk",
+            "description": "Přepíše zvukový soubor pomocí nastavené služby Groq pro převod řeči na text.",
             "fields": {
                 "config_entry_id": {
-                    "name": "Groq Account",
-                    "description": "Groq account to use. Leave empty when only one Groq account is configured."
+                    "name": "Účet Groq",
+                    "description": "Vyberte účet Groq. Pokud je nastaven pouze jeden účet, pole vynechte."
                 },
                 "service_id": {
-                    "name": "Groq Service",
-                    "description": "Configured Speech-to-Text service to use. Home Assistant fills this dropdown from loaded Groq services when the integration is running."
+                    "name": "Služba Groq",
+                    "description": "Vyberte nastavenou službu převodu řeči na text. Když je integrace aktivní, Home Assistant zobrazí v rozevíracím seznamu načtené služby Groq."
                 },
                 "audio_file": {
-                    "name": "Audio File",
-                    "description": "Choose an audio file from Home Assistant media. Leave empty when using a local audio path."
+                    "name": "Zvukový soubor",
+                    "description": "Vyberte zvukový soubor z knihovny médií v Home Assistant. Pokud zadáváte místní cestu, pole vynechte."
                 },
                 "audio_path": {
-                    "name": "Local Audio Path",
-                    "description": "Optional local audio path. The path must be allowed in Home Assistant's allowlist_external_dirs. Leave empty when using a media audio file."
+                    "name": "Místní cesta ke zvukovému souboru",
+                    "description": "Volitelná místní cesta musí být povolena v nastavení allowlist_external_dirs v Home Assistant. Pokud používáte soubor z knihovny médií, pole vynechte."
                 },
                 "model": {
                     "name": "Model",
-                    "description": "Optional Groq speech-to-text model override. Leave empty to use the selected service model."
+                    "description": "Můžete vybrat jiný model Groq pro převod řeči na text. Chcete-li použít model vybrané služby, pole vynechte."
                 },
                 "language": {
-                    "name": "Language",
-                    "description": "Optional transcription language hint. Leave empty to use the selected service language."
+                    "name": "Jazyk",
+                    "description": "Můžete upřesnit jazyk nahrávky. Chcete-li použít jazyk vybrané služby, pole vynechte."
                 },
                 "prompt": {
-                    "name": "Prompt",
-                    "description": "Optional context or spelling hints for the transcription. Leave out to use the selected service's vocabulary and context."
+                    "name": "Slovník a kontext",
+                    "description": "Můžete zadat kontext nebo pokyny k pravopisu. Chcete-li použít slovník a kontext vybrané služby, pole vynechte."
                 },
                 "response_format": {
-                    "name": "Response format",
-                    "description": "JSON returns text. Verbose JSON also returns timing and speech-quality metadata."
+                    "name": "Formát odpovědi",
+                    "description": "JSON vrátí text. Podrobný JSON vrátí také metadata o časování a kvalitě řeči."
                 },
                 "timestamp_granularities": {
-                    "name": "Timestamps",
-                    "description": "Select word and/or segment timestamps. Requires verbose JSON."
+                    "name": "Časové značky",
+                    "description": "Vyberte časové značky pro slova, úseky nebo obojí. Vyžaduje podrobný JSON."
+                },
+                "long_recording": {
+                    "name": "Dlouhá nahrávka",
+                    "description": "Použijte místní ffmpeg pro nahrávky o velikosti do 64 MiB a délce do 30 minut. Odesílání překrývajících se úseků může zvýšit spotřebu služby Groq. Je vyžadován JSON bez časových značek."
                 }
             }
         },
@@ -815,6 +904,28 @@
                     "name": "Prompt",
                     "description": "Optional context or spelling hints for the transcription."
                 }
+            }
+        }
+    },
+    "selector": {
+        "transcription_format": {
+            "options": {
+                "json": "JSON",
+                "verbose_json": "Podrobný JSON"
+            }
+        },
+        "timestamp_granularities": {
+            "options": {
+                "word": "Slovo",
+                "segment": "Úsek"
+            }
+        },
+        "reset_options": {
+            "options": {
+                "max_tokens": "Maximální počet výstupních tokenů",
+                "seed": "Seed",
+                "top_p": "Top P",
+                "stop": "Ukončovací sekvence"
             }
         }
     }

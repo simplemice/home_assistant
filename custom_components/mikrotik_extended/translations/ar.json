@@ -65,7 +65,9 @@
           "sensor_containers": "مستشعرات الحاويات",
           "sensor_environment": "مُستشعرات متغير البيئة",
           "sensor_filter": "مفاتيح الترشيح",
+          "sensor_interface_lists": "مفاتيح أعضاء قوائم الواجهات",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "مفاتيح جدار حماية IPv6",
           "sensor_kidcontrol": "مراقبة الأطفال",
           "sensor_lte": "مستشعرات مودم LTE / 5G",
           "sensor_mangle": "مفاتيح Mangle",
@@ -90,7 +92,9 @@
           "sensor_containers": "مستشعر ومفتاح لكل حاوية لمراقبة وتشغيل/إيقاف الحاويات المشابهة لـ Docker.",
           "sensor_environment": "مستشعرات لمتغيرات بيئة RouterOS.",
           "sensor_filter": "مفتاح لكل قاعدة Filter لتفعيل/تعطيل قواعد جدار الحماية من HA. تحذير: ينشئ كيانًا واحدًا لكل قاعدة فلتر.",
+          "sensor_interface_lists": "مفتاح لكل عضو في قائمة واجهات لتفعيل/تعطيل العضو من HA. تحذير: ينشئ كيانًا واحدًا لكل عضو في قائمة واجهات.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "مفتاح لكل قاعدة في جدار حماية IPv6 (filter و raw و NAT و mangle) لتفعيل/تعطيل القاعدة من HA. تحذير: ينشئ كيانًا واحدًا لكل قاعدة في جدار حماية IPv6.",
           "sensor_kidcontrol": "مفاتيح لملفات تعريف أجهزة Kid Control (إيقاف/استئناف الوصول إلى الإنترنت).",
           "sensor_lte": "مستشعرات لكل مودم LTE أو 5G: المشغّل، تقنية الاتصال، مستويات الإشارة (RSSI, RSRP, RSRQ, SINR, CQI) والنطاقات. استعلام إضافي واحد لكل مودم في كل دورة؛ لا يُرسل أي استعلام إلى راوتر بلا مودم.",
           "sensor_mangle": "مفتاح لكل قاعدة Mangle لتفعيل/تعطيل قواعد وضع علامات الحزم من HA. تحذير: ينشئ كيانًا واحدًا لكل قاعدة Mangle.",
@@ -187,7 +191,9 @@
           "sensor_containers": "مستشعرات الحاويات",
           "sensor_environment": "مُستشعرات متغير البيئة",
           "sensor_filter": "مفاتيح الترشيح",
+          "sensor_interface_lists": "مفاتيح أعضاء قوائم الواجهات",
           "sensor_interfaces": "Interface entities",
+          "sensor_ipv6_firewall": "مفاتيح جدار حماية IPv6",
           "sensor_kidcontrol": "مراقبة الأطفال",
           "sensor_lte": "مستشعرات مودم LTE / 5G",
           "sensor_mangle": "مفاتيح Mangle",
@@ -212,7 +218,9 @@
           "sensor_containers": "مستشعر ومفتاح لكل حاوية لمراقبة وتشغيل/إيقاف الحاويات المشابهة لـ Docker.",
           "sensor_environment": "مستشعرات لمتغيرات بيئة RouterOS.",
           "sensor_filter": "مفتاح لكل قاعدة Filter لتفعيل/تعطيل قواعد جدار الحماية من HA. تحذير: ينشئ كيانًا واحدًا لكل قاعدة فلتر.",
+          "sensor_interface_lists": "مفتاح لكل عضو في قائمة واجهات لتفعيل/تعطيل العضو من HA. تحذير: ينشئ كيانًا واحدًا لكل عضو في قائمة واجهات.",
           "sensor_interfaces": "Create entities for network interfaces (port switches, port trackers, traffic sensors, IP addresses). Disable to monitor only the core device, which also skips the per-port link queries. Port tracker and port traffic sensors are only created while this is enabled. Warning: disabling removes these entities and their per-port devices, so a renamed port or an assigned area is not restored when you enable it again.",
+          "sensor_ipv6_firewall": "مفتاح لكل قاعدة في جدار حماية IPv6 (filter و raw و NAT و mangle) لتفعيل/تعطيل القاعدة من HA. تحذير: ينشئ كيانًا واحدًا لكل قاعدة في جدار حماية IPv6.",
           "sensor_kidcontrol": "مفاتيح لملفات تعريف أجهزة Kid Control (إيقاف/استئناف الوصول إلى الإنترنت).",
           "sensor_lte": "مستشعرات لكل مودم LTE أو 5G: المشغّل، تقنية الاتصال، مستويات الإشارة (RSSI, RSRP, RSRQ, SINR, CQI) والنطاقات. استعلام إضافي واحد لكل مودم في كل دورة؛ لا يُرسل أي استعلام إلى راوتر بلا مودم.",
           "sensor_mangle": "مفتاح لكل قاعدة Mangle لتفعيل/تعطيل قواعد وضع علامات الحزم من HA. تحذير: ينشئ كيانًا واحدًا لكل قاعدة Mangle.",
@@ -249,6 +257,10 @@
       "title": "أذونات API غير كافية لـ {host}",
       "description": "مستخدم RouterOS **{username}** على الموجه **{host}** يفتقد الأذونات التالية: **{missing}**.\n\nبعض ميزات التكامل لن تعمل (المفاتيح، زر إعادة التشغيل، الإعداد التلقائي لـ Kid Control). لإصلاح ذلك، أضف السياسات المفقودة إلى مجموعة المستخدم على الموجه:\n\n/user/group/set [find name=YOUR_GROUP] policy=read,write,api,reboot,policy,test,sensitive"
     },
+    "duplicate_rules": {
+      "title": "قواعد على {host} لا يمكن التمييز بينها",
+      "description": "يحتوي الموجه **{host}** في **{menus}** على قواعد متطابقة أو تحمل التعليق نفسه. لا يستطيع Home Assistant التمييز بين مفاتيحها إلا برقم يتبع ترتيب ظهور القواعد أول مرة.\n\nيبقى الرقم مع قاعدته حتى عند إعادة تشغيل Home Assistant. لا يمكن أن يتحكم مفتاح في قاعدة أخرى إلا إذا أنشئت القواعد من جديد على الموجه، بعد إعادة ضبط الإعدادات أو استعادة نسخة احتياطية مثلا، أو إذا فقدت الأرقام المحفوظة.\n\nأعط كل قاعدة من هذه القواعد تعليقا خاصا بها على الموجه. عندها تبقى المفاتيح مع قواعدها وتختفي هذه الرسالة."
+    },
     "encoding_entity_ids": {
       "title": "لا تزال معرفات الكيانات تحتوي على نص غير مقروء ({host})",
       "fix_flow": {
@@ -276,6 +288,9 @@
     },
     "router_not_found": {
       "message": "No configured router matches the host {host}, nothing was shut down."
+    },
+    "no_router_matches": {
+      "message": "No configured router matches the host {host}."
     },
     "write_refused": {
       "message": "رفض {host} التغيير على {target}. سبب الراوتر موجود في السجل."
